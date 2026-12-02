@@ -65,7 +65,7 @@
         { id: 'sn2', email: 'ravi.patel@example.com', address: '0x2f9a…ab10', match: 'Name similarity: "R. Patel" (SDN, 42%)', score: 42, status: 'CLEARED' }
       ] },
       tickets: { macros: [
-        { id: 'm1', name: '1099-DA difference explained', text: 'Brokers report gross proceeds before fees. The difference is the fee, which goes in column (g) of Form 8949 with code E. You can see each line in Reports → 1099-DA.' },
+        { id: 'm1', name: '1099-DA difference explained', text: 'Brokers report proceeds net of fees, and CoinFetchr uses that figure on Form 8949. When the proceeds a broker reports do not reflect a fee, the fee goes in column (g) with code E. You can see each line in Reports → 1099-DA.' },
         { id: 'm2', name: 'Reconnect with a new API key', text: 'Please open Accounts → your exchange → Edit connection and paste a new read-only API key and secret. Syncing restarts automatically.' },
         { id: 'm3', name: 'Refund issued', text: 'We have refunded your payment. It takes 5–10 business days to appear on your statement.' }
       ], tags: { 'T-1042': ['1099-DA'], 'T-1040': ['billing', 'duplicate charge'] }, csat: { 'T-1038': 5, 'T-1037': 4 }, autoAssign: true, sla: { HIGH: 4, NORMAL: 24, LOW: 72 } },

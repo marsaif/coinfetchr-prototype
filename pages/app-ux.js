@@ -88,7 +88,7 @@
     var incomeTab = '<p class="text-[13px] text-slate-700">Rewards, staking, airdrops and interest count as income at their dollar value on the day you received them. That value also becomes their cost if you sell them later.</p>' +
       '<div class="mt-4">' + ui.table({ dense: true, rowClick: false, rows: incKeys, empty: 'No income in ' + year + '.', columns: [{ label: 'Type', render: function (k) { return esc(k); } }, { label: 'Events', align: 'right', render: function (k) { return CF.int(inc[k].n); } }, { label: 'Value when received', align: 'right', render: function (k) { return CF.money(inc[k].v); } }], footer: '<tr><td class="px-3 py-2">Total</td><td></td><td class="px-3 py-2 text-right num">' + CF.money(t.income) + '</td></tr>' }) + '</div>';
     var steps = [
-      ['Your other income', money0(est.otherIncome), 'From your tax settings. Only shapes the brackets.'],
+      ['Your other income', est.otherIncomeKnown ? money0(est.otherIncome) : 'Not entered', est.otherIncomeKnown ? 'From your tax settings. Only shapes the brackets.' : 'Add it in Tax settings. Until then the estimate assumes no other income.'],
       ['+ Crypto income', money0(t.income), 'Rewards and staking'],
       ['+ Net capital gain', money0(t.net), est.carryover && (est.carryover.st || est.carryover.lt) ? 'After ' + money0(est.carryover.st + est.carryover.lt) + ' of losses carried from earlier years' : 'Short-term at your normal rate, long-term at 0, 15 or 20%'],
       ['Federal income tax on the crypto part', CF.money(est.incomeTax), 'Tax with your crypto minus tax without it, using ' + year + ' brackets and the standard deduction'],

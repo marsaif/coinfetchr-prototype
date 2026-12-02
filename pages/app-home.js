@@ -216,7 +216,7 @@
 
   function moreTypes(tx, dis) {
     var C = CF.tax.CATEGORIES, dir = tx.direction;
-    var common = dir === 'IN' ? ['TRADE', 'STAKING_REWARD', 'AIRDROP', 'INCOME', 'TRANSFER'] : ['TRADE', 'EXPENSE', 'OWN', 'GIFT', 'DONATION', 'LOST', 'FEE'];
+    var common = dir === 'IN' ? ['TRADE', 'STAKING_REWARD', 'AIRDROP', 'INCOME', 'TRANSFER'] : ['TRADE', 'EXPENSE', 'OWN', 'GIFT', 'DONATION', 'THEFT', 'LOST', 'FEE'];
     var groups = CF.tax.CATEGORY_GROUPS.map(function (g) {
       var xs = g[1].filter(function (k) { var d = CF.tax.CAT_DIRECTION[k]; return common.indexOf(k) < 0 && k !== 'UNKNOWN' && k !== 'TRANSFER' && k !== 'WRAP' && (!d || d === dir); });
       return xs.length ? '<optgroup label="' + g[0] + '">' + xs.map(function (k) { return '<option value="' + k + '">' + esc(C[k]) + '</option>'; }).join('') + '</optgroup>' : '';
@@ -237,7 +237,8 @@
       { value: 'OWN', label: 'Transfer to a wallet I own', desc: 'Not taxable. Cost basis moves with the asset.' },
       { value: 'GIFT', label: 'Gift sent', desc: 'Not a disposal for you; removes the lots. Gifts above the annual exclusion may need Form 709.' },
       { value: 'DONATION', label: 'Donation to a charity', desc: 'Not a disposal; removes the lots. May be deductible if you itemize.' },
-      { value: 'LOST', label: 'Lost or stolen', desc: 'Removes the lots. Personal theft losses are generally not deductible.' },
+      { value: 'THEFT', label: 'Stolen (scam, phishing, hack)', desc: 'Theft of crypto you held for investment can be deductible on Form 4684 in the year you discover it.' },
+      { value: 'LOST', label: 'Lost access to it', desc: 'Lost keys with no theft. Removes the lots; not deductible.' },
       { value: 'FEE', label: 'Network fee', desc: 'Removes the lots used to pay the fee.' }
     ];
   }
@@ -257,8 +258,8 @@
         { value: 'EXPENSE', label: 'Sold or spent it', desc: 'A disposal at its fair market value on that date.' },
         { value: 'GIFT', label: 'Gave it as a gift', desc: 'Not a disposal for you. Gifts above $19,000 to one person need Form 709.' },
         { value: 'DONATION', label: 'Donated it to a charity', desc: 'Not a disposal. Deductible at fair market value if held over a year and you itemize (Form 8283).' },
-        { value: 'THEFT', label: 'Stolen in a scam or hack', desc: 'Losses from schemes you entered to make a profit can be deductible on Form 4684.' },
-        { value: 'LOST', label: 'Lost (keys or access)', desc: 'Removes the lots. Generally not deductible.' }
+        { value: 'THEFT', label: 'Stolen (scam, phishing, hack, compromised account)', desc: 'Theft of crypto you held for investment can be deductible on Form 4684 in the year you discover it, once recovery is unlikely.' },
+        { value: 'LOST', label: 'Lost access (keys or seed phrase)', desc: 'No theft involved. Removes the lots; not deductible.' }
       ], ro) + (tx && tx.toAddress ? '<div class="mt-4 border border-line rounded p-3">' +
         '<p class="text-[12px] text-mute">Destination address</p><p class="mt-0.5 text-[13px] text-slate-950 font-mono break-all">' + esc(tx.toAddress) + '</p>' +
         '<label class="mt-3 flex items-start gap-2.5 text-[13px] text-slate-950 cursor-pointer"><input type="checkbox" name="remember" checked class="mt-0.5 accent-slate-900"' + dis + '><span>Remember this address as one of my wallets<span class="block text-[12px] text-mute">Applies when you choose "Moved to a wallet I own". Future withdrawals to it are recognised automatically.</span></span></label>' +
@@ -291,7 +292,7 @@
     if (it.fix === 'LATE_ID') {
       return subhead('When were the lots identified?') + radios('choice', [
         { value: 'ATTEST', label: 'Before or at the time of the sale', desc: 'For example a standing order with the broker, or a written record. Keep that record with your tax files.' },
-        { value: 'REVERT', label: 'After the sale', desc: 'Remove the lot choice and use your elected method for this sale.' }
+        { value: 'REVERT', label: 'After the sale', desc: 'Remove the lot choice. The standing order in effect at the time of sale applies, or FIFO if there was none.' }
       ], ro);
     }
     if (it.fix === 'BALANCE') {
@@ -313,8 +314,8 @@
     }
     if (it.fix === 'BROKER_METHOD') {
       return subhead('Choose how to handle it') + radios('choice', [
-        { value: 'FIFO', label: 'Use FIFO for ' + ui.accountName(it.accountId), desc: 'Matches what the broker reports. Other accounts keep your elected method.' },
-        { value: 'ACK', label: 'I gave the broker standing instructions', desc: 'The broker reports basis with your method, so no adjustment is needed.' }
+        { value: 'FIFO', label: 'Use FIFO for ' + ui.accountName(it.accountId) + ' from today', desc: 'Ends the standing order for this account. Sales already made keep the order that applied at the time.' },
+        { value: 'ACK', label: 'I gave the broker the same standing instruction', desc: 'The broker reports basis with your lot order, so no adjustment is needed.' }
       ], ro);
     }
     if (it.fix === 'BASIS') {
@@ -438,9 +439,10 @@
     }
     if (it.fix === 'BROKER_METHOD') {
       if (!choice) return err('Choose how to handle it.');
-      return { numbers: true, msg: choice === 'FIFO' ? 'FIFO set for ' + CF.account(it.accountId).name : 'Noted', run: function () {
-        if (choice === 'FIFO') { var el = CF.db.elections[it.year] = CF.db.elections[it.year] || { method: 'FIFO', scope: 'WALLET' }; el.accountMethods = el.accountMethods || {}; el.accountMethods[it.accountId] = 'FIFO'; }
-        else setRes('bm:' + it.year + ':' + it.accountId, { ack: true });
+      return { numbers: true, msg: choice === 'FIFO' ? 'FIFO from today for ' + CF.account(it.accountId).name : 'Broker instruction recorded', run: function () {
+        var today = CF.NOW.slice(0, 10) + 'T00:00:00Z';
+        if (choice === 'FIFO') (CF.db.standingOrders || []).forEach(function (o) { if (o.accountId === it.accountId && !o.revokedAt) o.revokedAt = today; });
+        else (CF.db.standingOrders || []).forEach(function (o) { if (o.accountId === it.accountId && !o.revokedAt) { o.brokerNotified = true; o.brokerNotifiedAt = CF.NOW; } });
       } };
     }
     if (it.fix === 'BASIS') return err('Connect the source account or add the missing purchase, then this item clears on its own.');
@@ -499,7 +501,7 @@
     var baseLabel = it.fix === 'SYNC' ? 'Retry sync' : 'Save';
     var primaryLabel = hasNext && !isLast ? baseLabel + ' and next' : baseLabel;
     var filedNote = CF.isFiled(year) && it.fix !== 'SYNC' && !ro;
-    var footer = '<span class="mr-auto self-center text-[12px] num ' + (filedNote ? 'text-amber-800' : 'text-mute') + '">' + (idx + 1) + ' of ' + state.list.length + (filedNote ? ' · Filed year: saving creates a difference from the filed return' : '') + '</span>' +
+    var footer = '<span class="mr-auto self-center text-[12px] num ' + (filedNote ? 'text-amber-800' : 'text-mute') + '">' + (idx + 1) + ' of ' + state.list.length + (filedNote ? (CF.isLocked(year) ? ' · Filed and locked: saving starts an amendment' : ' · Amendment open: changes are tracked against the filed return') : '') + '</span>' +
       (hasNext ? ui.btn('Skip', { data: 'data-skip' }) : '') +
       ui.btn(primaryLabel, { kind: 'primary', data: 'data-act="' + (hasNext ? 'next' : 'resolve') + '"', disabled: !canResolve });
     var sev = SEVERITY[it.type] || 'info';
@@ -541,6 +543,7 @@
           var errEl = box.querySelector('[data-err]');
           if (act.error) { errEl.textContent = act.error; errEl.classList.remove('hidden'); return; }
           var goNext = b.getAttribute('data-act') === 'next';
+          if (it.fix !== 'SYNC' && CF.isLocked(year)) { CF.requireOpen([year], function () { b.click(); }); return; }
           var snap = CF.snapshot();
           act.run();
           CF.save();
@@ -715,13 +718,13 @@
       return broken.length ? ['Reconnect ' + broken[0].name, '#/review?item=' + encodeURIComponent('SYNC:' + broken[0].id)] : ['View accounts', '#/accounts'];
     }
     if (next.key === 'review') return ['Start review', '#/review?start=1'];
-    if (next.key === 'elections') return ['Confirm method', '#/settings/tax-profile'];
+    if (next.key === 'elections') return ['Review lot identification', '#/settings/tax-profile'];
     return ['Download forms', '#/reports'];
   }
 
   function stepper(rd, filing) {
     var hrefs = { accounts: '#/accounts', review: '#/review', elections: '#/settings/tax-profile', file: '#/reports' };
-    var labels = { accounts: 'Connect accounts', review: 'Resolve review items', elections: 'Confirm cost basis method', file: filing ? 'Filed' : 'Download forms and file' };
+    var labels = { accounts: 'Connect accounts', review: 'Resolve review items', elections: 'Review lot identification', file: filing ? 'Filed' : 'Download forms and file' };
     var next = filing ? null : rd.steps.find(function (s) { return !s.done; });
     var broken = CF.db.accounts.filter(function (a) { return a.status === 'ERROR'; }).length;
     var syncing = CF.db.accounts.filter(function (a) { return a.status === 'SYNCING'; }).length;
@@ -730,7 +733,7 @@
     function status(s) {
       if (s.key === 'accounts') return s.done ? 'All ' + CF.db.accounts.length + ' accounts up to date' : broken ? broken + (broken === 1 ? ' account is' : ' accounts are') + ' failing to sync' : syncing + ' still syncing';
       if (s.key === 'review') return s.done ? 'No open items' : open + ' open ' + (open === 1 ? 'item' : 'items');
-      if (s.key === 'elections') return s.done ? (el.method === 'HIFO' ? 'Specific ID' : el.method) + ' confirmed' : 'Not confirmed yet';
+      if (s.key === 'elections') return s.done ? 'Reviewed' : 'Not reviewed yet';
       return filing ? 'Marked as filed ' + CF.date(filing.filedAt) : 'Form 8949, Schedule D, CPA package';
     }
     var done = rd.steps.filter(function (s) { return s.done; }).length;
@@ -775,7 +778,7 @@
     var kpis = ui.figures([
       { label: 'Net capital gain', value: CF.money(t.net), tone: t.net > 0 ? 'gain' : t.net < 0 ? 'loss' : null, sub: 'Short-term ' + CF.money(t.st, { whole: true }) + ' · Long-term ' + CF.money(t.lt, { whole: true }) },
       { label: CF.explain('income', 'Ordinary income'), value: CF.money(t.income), sub: c.income.length + ' reward and income events' },
-      { label: 'Estimated federal tax' + (rd.estimate && !filing ? ' <span class="align-middle">' + ui.tag('Estimate', 'warn') + '</span>' : ''), value: '<span title="' + esc(estB.marginalNote) + '. Assumes ' + CF.money(estB.otherIncome, { whole: true }) + ' of other income and the standard deduction.">' + CF.money(est) + '</span>', sub: (estB.niit ? 'Incl. ' + CF.money(estB.niit, { whole: true }) + ' NIIT · ' : '') + (estB.state ? CF.esc(prof.state || 'State') + ' ' + CF.money(estB.state, { whole: true }) + ' more' : 'No state income tax') },
+      { label: 'Estimated federal tax' + (rd.estimate && !filing ? ' <span class="align-middle">' + ui.tag('Estimate', 'warn') + '</span>' : ''), value: '<span title="' + esc(estB.marginalNote) + '. ' + (estB.otherIncomeKnown ? 'Assumes ' + CF.money(estB.otherIncome, { whole: true }) + ' of other income' : 'Other income not entered, so brackets assume none') + ', the standard deduction and ' + (estB.otherCapEntered ? 'the other capital gains you entered' : 'no non-crypto capital gains') + '.">' + CF.money(est) + '</span>', sub: (estB.niit ? 'Incl. ' + CF.money(estB.niit, { whole: true }) + ' NIIT · ' : '') + (estB.state ? CF.esc(prof.state || 'State') + ' ' + CF.money(estB.state, { whole: true }) + ' more' : 'No state income tax') },
       { label: 'Open review items', value: CF.int(items.length), sub: items.length ? CF.money(affected, { whole: true }) + ' affected' : 'Nothing to review' }
     ]);
 
@@ -801,8 +804,7 @@
     var dates = [];
     if (filing) {
       dates.push({ d: filing.filedAt, label: 'Return filed' });
-      var amendBy = new Date(Date.parse(filing.filedAt)); amendBy.setUTCFullYear(amendBy.getUTCFullYear() + 3);
-      dates.push({ d: amendBy.toISOString(), label: 'Amendment window closes' });
+      dates.push({ d: CF.statuteDate(year), label: 'Amendment window closes (3 years from the due date or filing, whichever is later)' });
     } else {
       dates.push({ d: year + '-12-31T23:59:00Z', label: 'Last day to realize ' + year + ' gains' });
       dates.push({ d: (year + 1) + '-02-16T12:00:00Z', label: 'Brokers send Form 1099-DA' });

@@ -40,7 +40,7 @@
       ]
     };
     db.notifications = db.notifications || { syncFailures: true, reviewItems: 'DIGEST', form1099: true, filingReminders: true, productUpdates: false };
-    db.taxProfile.defaultMethod = db.taxProfile.defaultMethod || 'FIFO';
+    db.standingOrders = db.standingOrders || [];
     db.announcements.forEach(function (a) { if (!a.startsAt) a.startsAt = a.createdAt; });
   }
 
@@ -124,7 +124,7 @@
           CF.toast(emailChanged ? 'Profile saved. Confirmation sent to ' + d.email.trim() : 'Profile saved');
         });
         app.querySelector('[data-export]').addEventListener('click', function () {
-          var keys = ['accounts', 'transactions', 'resolutions', 'lotOverrides', 'lotOverrideMeta', 'elections', 'filings', 'taxProfile', 'knownAddresses', 'rules', 'activity', 'comments', 'importBatches', 'safeHarbor', 'brokerForms'];
+          var keys = ['accounts', 'transactions', 'resolutions', 'lotOverrides', 'lotOverrideMeta', 'elections', 'standingOrders', 'filings', 'taxProfile', 'knownAddresses', 'rules', 'activity', 'comments', 'importBatches', 'safeHarbor', 'brokerForms'];
           var out = { exportedAt: new Date().toISOString(), user: { name: me.firstName + ' ' + me.lastName, email: me.email } }; keys.forEach(function (k) { if (CF.db[k] !== undefined) out[k] = CF.db[k]; });
           var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' })); a.download = 'coinfetchr-my-data.json'; a.click(); CF.toast('Your data is downloading');
         });
@@ -152,12 +152,12 @@
       row('State', '', ui.select('state', STATES, tp.state, dis)) +
       row('Filing status', 'Sets the capital loss limit', ui.select('filingStatus', FILING, tp.filingStatus, dis)) +
       row('Name on forms', 'Form 8949 and Schedule D', ui.input('nameOnForms', { value: tp.nameOnForms, attrs: dis }) + err('nameOnForms')) +
-      row('Other income', 'Wages, interest and other income outside crypto. Used for the tax estimate brackets.', '<input class="cf-input num" name="otherIncome" type="number" min="0" step="100" value="' + (tp.otherIncome != null ? tp.otherIncome : 85000) + '" ' + dis + '>') +
+      row('Other income', 'Wages, interest and other income outside crypto. Used for the tax estimate brackets.', '<input class="cf-input num" name="otherIncome" type="number" min="0" step="100" placeholder="Not entered" value="' + (tp.otherIncome != null && tp.otherIncome !== '' ? tp.otherIncome : '') + '" ' + dis + '>') +
+      row('Other capital gains and losses in ' + CF.year(), 'Net totals from stocks, funds, K-1s and capital gain distributions (losses as negative numbers). Leave blank and Schedule D shows the crypto portion only.', '<div class="grid sm:grid-cols-2 gap-3">' + ui.field('Short-term', '<input class="cf-input num" name="otherCapST" type="number" step="0.01" placeholder="Not entered" value="' + (((tp.otherCap || {})[CF.year()] || {}).st != null ? tp.otherCap[CF.year()].st : '') + '" ' + dis + '>') + ui.field('Long-term', '<input class="cf-input num" name="otherCapLT" type="number" step="0.01" placeholder="Not entered" value="' + (((tp.otherCap || {})[CF.year()] || {}).lt != null ? tp.otherCap[CF.year()].lt : '') + '" ' + dis + '>') + '</div>') +
       row('Crypto as a business', 'Business income goes on Schedule C with self-employment tax instead of Schedule 1', '<div class="space-y-2 text-[14px]">' + [['MINING_REWARD', 'Mining is a business'], ['STAKING_REWARD', 'Staking or validating is a business']].map(function (b) { return '<label class="flex items-center gap-2.5"><input type="checkbox" name="biz_' + b[0] + '" class="accent-slate-900"' + ((tp.businessIncome || {})[b[0]] ? ' checked' : '') + ' ' + dis + '>' + b[1] + '</label>'; }).join('') + '</div>') +
       row('Capital loss carryover into 2024', 'For losses from before you used CoinFetchr. Later years are carried automatically from Schedule D.', '<div class="grid sm:grid-cols-2 gap-3">' + ui.field('Short-term', '<input class="cf-input num" name="carryoverST" type="number" min="0" step="0.01" value="' + (tp.carryoverST || 0) + '" ' + dis + '>') + ui.field('Long-term', '<input class="cf-input num" name="carryoverLT" type="number" min="0" step="0.01" value="' + (tp.carryoverLT || 0) + '" ' + dis + '>') + '</div>' + err('carryover') +
         '<div class="mt-3 border border-line rounded divide-y divide-line text-[13px]">' + [2025, 2026, 2027].map(function (yy) { var co = CF.tax.carryover(yy); return '<div class="flex items-center justify-between gap-3 px-3 py-2"><span class="text-slate-700">Into ' + yy + ' <span class="text-mute">· from ' + (yy - 1) + ' Schedule D</span></span><span class="num text-slate-950">' + (co.st || co.lt ? CF.money(co.st) + ' short · ' + CF.money(co.lt) + ' long' : 'None') + '</span></div>'; }).join('') + '</div>') +
-      row('Move to wallet-by-wallet', 'Rev. Proc. 2024-28 safe harbor for unused basis on January 1, 2025', '<div class="flex flex-wrap items-center gap-3">' + (CF.db.safeHarbor && CF.db.safeHarbor.confirmedAt ? ui.status('Allocation recorded ' + CF.date(CF.db.safeHarbor.confirmedAt), 'good') : ui.status('Not recorded', 'warn')) + ui.btn('View allocation', { size: 'sm', href: '#/settings/safe-harbor' }) + '</div>') +
-      row('Default method for new years', '', ui.select('defaultMethod', [{ value: 'FIFO', label: 'FIFO — first in, first out' }, { value: 'HIFO', label: 'Highest cost first (standing order)' }], tp.defaultMethod, dis));
+      row('Move to wallet-by-wallet', 'Rev. Proc. 2024-28 safe harbor for unused basis on January 1, 2025', '<div class="flex flex-wrap items-center gap-3">' + (CF.db.safeHarbor && CF.db.safeHarbor.confirmedAt ? ui.status('Allocation recorded ' + CF.date(CF.db.safeHarbor.confirmedAt), 'good') : ui.status('Not recorded', 'warn')) + ui.btn('View allocation', { size: 'sm', href: '#/settings/safe-harbor' }) + '</div>');
     var method = typeof CF.renderMethodSection === 'function' ? CF.renderMethodSection(CF.year()) : null;
     return {
       html: shell('tax-profile', roNote() + (ro ? '' : '<div class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded border border-line px-4 py-3"><span class="text-[13px] text-slate-700">Not sure what to pick? Answer 5 plain questions and we fill this in.</span>' + ui.btn('Answer setup questions', { size: 'sm', href: '#/setup' }) + '</div>') + formSection('tax', 'Tax profile', rows, ro ? '' : 'Save tax settings') +
@@ -172,8 +172,10 @@
           if (Number(d.carryoverST) < 0 || Number(d.carryoverLT) < 0) errors.carryover = 'Carryovers must be zero or positive.';
           if (!showErrors(f, errors)) return;
           tp.state = d.state; tp.filingStatus = d.filingStatus; tp.nameOnForms = d.nameOnForms.trim();
-          tp.carryoverST = Number(d.carryoverST) || 0; tp.carryoverLT = Number(d.carryoverLT) || 0; tp.defaultMethod = d.defaultMethod;
-          tp.otherIncome = Math.max(0, Number(d.otherIncome) || 0);
+          tp.carryoverST = Number(d.carryoverST) || 0; tp.carryoverLT = Number(d.carryoverLT) || 0; 
+          tp.otherIncome = d.otherIncome === '' || d.otherIncome == null ? null : Math.max(0, Number(d.otherIncome) || 0);
+          tp.otherCap = tp.otherCap || {};
+          if ((d.otherCapST == null || d.otherCapST === '') && (d.otherCapLT == null || d.otherCapLT === '')) delete tp.otherCap[CF.year()]; else tp.otherCap[CF.year()] = { st: Number(d.otherCapST) || 0, lt: Number(d.otherCapLT) || 0 };
           tp.businessIncome = { MINING_REWARD: !!f.querySelector('[name="biz_MINING_REWARD"]').checked, STAKING_REWARD: !!f.querySelector('[name="biz_STAKING_REWARD"]').checked };
           CF.save(); CF.render(); CF.toast('Tax settings saved');
         });

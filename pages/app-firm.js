@@ -1,7 +1,7 @@
 (function () {
   var ui = CF.ui;
   var esc = CF.esc;
-  var WS_KEYS = { accounts: [], transactions: [], resolutions: {}, lotOverrides: {}, lotOverrideMeta: {}, elections: {}, filings: {}, taxProfile: {}, activity: [], knownAddresses: [], brokerForms: null, miscForms: null, reportedBalances: null, rules: [], importBatches: [], attachments: {}, comments: {}, txLog: {}, safeHarbor: null, reportGenerated: {}, packageDownloads: null, estPayments: {}, harvestPlan: null };
+  var WS_KEYS = { accounts: [], transactions: [], resolutions: {}, lotOverrides: {}, lotOverrideMeta: {}, elections: {}, standingOrders: [], filings: {}, taxProfile: {}, activity: [], knownAddresses: [], brokerForms: null, miscForms: null, reportedBalances: null, rules: [], importBatches: [], attachments: {}, comments: {}, txLog: {}, safeHarbor: null, reportGenerated: {}, packageDownloads: null, estPayments: {}, harvestPlan: null };
   function r2(v) { return Math.round(v * 100) / 100; }
   function r6(v) { return Math.round(v * 1e6) / 1e6; }
   function plural(n, w) { return CF.int(n) + ' ' + w + (n === 1 ? '' : 's'); }
@@ -227,8 +227,10 @@
     if (d) { var r = firm().requests.find(function (x) { return x.id === d.getAttribute('data-reqdone'); }); if (r) { r.status = 'DONE'; r.doneAt = new Date().toISOString(); CF.save(); CF.render(); CF.toast('Request marked done'); } }
   });
 
-  CF.signoffFor = function (year) { var f = firm(); return (f.signoffs[current()] || {})[year] || null; };
-  CF.setSignoff = function (year, status) { var f = firm(); var w = current(); f.signoffs[w] = f.signoffs[w] || {}; if (!status) delete f.signoffs[w][year]; else f.signoffs[w][year] = { status: status, by: me(), at: new Date().toISOString() }; CF.save(); };
+  function fingerprint(year) { var c = CF.tax.compute(year), t = c.totals; return [c.disposals.length, Math.round(t.st * 100), Math.round(t.lt * 100), Math.round(t.income * 100), Math.round(t.proceeds * 100)].join(':'); }
+  CF.signoffFingerprint = fingerprint;
+  CF.signoffFor = function (year) { var f = firm(); var so = (f.signoffs[current()] || {})[year] || null; if (!so) return null; return Object.assign({}, so, { stale: !!so.version && so.version !== fingerprint(year) }); };
+  CF.setSignoff = function (year, status) { var f = firm(); var w = current(); f.signoffs[w] = f.signoffs[w] || {}; if (!status) delete f.signoffs[w][year]; else f.signoffs[w][year] = { status: status, by: me(), at: new Date().toISOString(), version: fingerprint(year) }; CF.save(); };
 
   function inbox() {
     if (!CF.db.inbox) {

@@ -644,7 +644,7 @@
     });
     var notes = block('Rules applied in calculations', '', '', '<dl class="divide-y divide-line">' + [
       ['Cost basis tracking', 'Wallet by wallet from Jan 1, 2025 (Rev. Proc. 2024-28). Universal before.'],
-      ['Default method', 'FIFO per wallet. Users can elect Specific ID or HIFO in Tax settings.'],
+      ['Default method', 'FIFO per wallet. Users can record dated standing orders (specific identification) that apply to later sales only.'],
       ['Holding period', 'More than one year is long-term. Counted from the day after acquisition.'],
       ['Income events', 'Staking, airdrops, mining and interest at fair market value when received.'],
       ['Fees', 'Added to cost basis on buys, subtracted from proceeds on sales (adjustment code E when the broker reports gross).']

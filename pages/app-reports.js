@@ -51,7 +51,7 @@
   function hEsc(v) { return CF.esc(v == null ? '' : String(v)); }
   function htable(head, rows, numeric) { numeric = numeric || []; return '<table><thead><tr>' + head.map(function (h, i) { return '<th' + (numeric.indexOf(i) >= 0 ? ' class="n"' : '') + '>' + hEsc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.map(function (r) { return '<tr>' + r.map(function (v, i) { return '<td' + (numeric.indexOf(i) >= 0 ? ' class="n"' : '') + '>' + hEsc(v) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'; }
   function printDoc(title, body) {
-    var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + hEsc(title) + '</title><style>body{font:12px/1.45 -apple-system,Segoe UI,Arial,sans-serif;color:#0f1b2d;margin:32px}h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:4px}p.m{color:#64748b;margin:0 0 12px}table{border-collapse:collapse;width:100%;margin:6px 0 12px}th,td{border:1px solid #e2e8f0;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f8fafc;font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}.foot{margin-top:28px;color:#64748b;font-size:11px}@media print{body{margin:12mm}}</style></head><body>' + body + '<p class="foot">Prepared with CoinFetchr on ' + new Date().toLocaleString('en-US') + '. Figures follow the elected cost basis method, tracked wallet by wallet. CoinFetchr provides reports, not tax advice.</p></body></html>';
+    var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + hEsc(title) + '</title><style>body{font:12px/1.45 -apple-system,Segoe UI,Arial,sans-serif;color:#0f1b2d;margin:32px}h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:4px}p.m{color:#64748b;margin:0 0 12px}table{border-collapse:collapse;width:100%;margin:6px 0 12px}th,td{border:1px solid #e2e8f0;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f8fafc;font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}.foot{margin-top:28px;color:#64748b;font-size:11px}@media print{body{margin:12mm}}</style></head><body>' + body + '<p class="foot">Prepared with CoinFetchr on ' + new Date().toLocaleString('en-US') + '. Lots follow FIFO unless a standing order recorded before the sale applied, tracked wallet by wallet. CoinFetchr provides reports, not tax advice.</p></body></html>';
     var w = null; try { w = window.open('', '_blank'); } catch (e) {}
     if (w && w.document) { w.document.write(html); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 400); return; }
     saveFile(title.replace(/[^A-Za-z0-9]+/g, '-') + '.html', html, 'text/html');
@@ -60,9 +60,10 @@
     var c = CF.tax.compute(y), bb = c.byBox, prof = CF.db.taxProfile || {}, co = CF.tax.carryover(y);
     var o = { c: c, co: co };
     o.l1 = sumBoxes(bb, ['G']); o.l2 = sumBoxes(bb, ['H']); o.l3 = sumBoxes(bb, ['C', 'I']);
-    o.l6 = -co.st; o.l7 = o.l1.gain + o.l2.gain + o.l3.gain + o.l6;
+    o.oc = CF.tax.otherCap(y);
+    o.l6 = -co.st; o.l7 = o.l1.gain + o.l2.gain + o.l3.gain + o.oc.st + o.l6;
     o.l8 = sumBoxes(bb, ['J']); o.l9 = sumBoxes(bb, ['K']); o.l10 = sumBoxes(bb, ['F', 'L']);
-    o.l14 = -co.lt; o.l15 = o.l8.gain + o.l9.gain + o.l10.gain + o.l14; o.l16 = o.l7 + o.l15;
+    o.l14 = -co.lt; o.l15 = o.l8.gain + o.l9.gain + o.l10.gain + o.oc.lt + o.l14; o.l16 = o.l7 + o.l15;
     o.limit = CF.tax.filingStatus(prof.filingStatus) === 'MARRIED_SEPARATE' ? 1500 : 3000; o.l21 = o.l16 < 0 ? Math.max(o.l16, -o.limit) : null;
     o.l18 = r2c(c.disposals.filter(function (d) { return d.collectible && d.term === 'LONG'; }).reduce(function (s0, d) { return s0 + d.gain; }, 0));
     return o;
@@ -86,13 +87,18 @@
     var rows = [['1b', 'Box G totals', o.l1.proceeds, o.l1.basis, o.l1.adj, o.l1.gain], ['2', 'Box H totals', o.l2.proceeds, o.l2.basis, o.l2.adj, o.l2.gain], ['3', 'Box C / I totals', o.l3.proceeds, o.l3.basis, o.l3.adj, o.l3.gain], ['6', 'Short-term loss carryover', '', '', '', o.l6], ['7', 'Net short-term', '', '', '', o.l7],
       ['8b', 'Box J totals', o.l8.proceeds, o.l8.basis, o.l8.adj, o.l8.gain], ['9', 'Box K totals', o.l9.proceeds, o.l9.basis, o.l9.adj, o.l9.gain], ['10', 'Box F / L totals', o.l10.proceeds, o.l10.basis, o.l10.adj, o.l10.gain], ['14', 'Long-term loss carryover', '', '', '', o.l14], ['15', 'Net long-term', '', '', '', o.l15], ['16', 'Combine lines 7 and 15', '', '', '', o.l16]];
     if (o.l18) rows.push(['18', '28% rate gain (collectibles)', '', '', '', o.l18]);
+    if (o.oc.entered) {
+      rows.splice(rows.findIndex(function (r) { return r[0] === '3'; }) + 1, 0, ['—', 'Other short-term gains and losses entered by you (stocks, funds, K-1s)', '', '', '', o.oc.st]);
+      rows.splice(rows.findIndex(function (r) { return r[0] === '10'; }) + 1, 0, ['—', 'Other long-term gains and losses entered by you (stocks, funds, K-1s, distributions)', '', '', '', o.oc.lt]);
+    }
     if (o.l21 != null) rows.push(['21', 'Deductible capital loss', '', '', '', o.l21]);
-    return '<h2>Schedule D (Form 1040) — ' + y + '</h2>' + htable(['Line', 'Description', '(d) Proceeds', '(e) Cost', '(g) Adjustments', '(h) Gain or (loss)'], rows.map(function (r) { return [r[0], r[1], r[2] === '' ? '' : n2(r[2]), r[3] === '' ? '' : n2(r[3]), r[4] === '' ? '' : n2(r[4]), n2(r[5])]; }), [2, 3, 4, 5]);
+    return '<h2>Schedule D (Form 1040) — ' + y + '</h2>' + (o.oc.entered ? '<p>Includes other capital gains and losses entered by the taxpayer: short-term ' + n2(o.oc.st) + ', long-term ' + n2(o.oc.lt) + '.</p>' : '<p><strong>Crypto portion only.</strong> Lines 7, 15, 16 and 21 and the carryover exclude non-crypto capital transactions, which are not entered in CoinFetchr.</p>') + htable(['Line', 'Description', '(d) Proceeds', '(e) Cost', '(g) Adjustments', '(h) Gain or (loss)'], rows.map(function (r) { return [r[0], r[1], r[2] === '' ? '' : n2(r[2]), r[3] === '' ? '' : n2(r[3]), r[4] === '' ? '' : n2(r[4]), n2(r[5])]; }), [2, 3, 4, 5]);
   }
   function docBodyMethod(y) {
-    var el = CF.db.elections[y] || {}, acc = el.accountMethods || {};
-    return '<h2>Cost basis method statement — ' + y + '</h2><p>Method: ' + methodLabel(el.method || 'FIFO') + '. Scope: ' + (y < 2025 && CF.tax.universalBefore2025() ? 'universal (all wallets pooled)' : 'wallet by wallet (Rev. Proc. 2024-28)') + '. ' + (el.electedAt ? 'Confirmed ' + CF.date(el.electedAt) + '.' : 'Not confirmed; FIFO applies by default.') + '</p>' +
-      (Object.keys(acc).length ? htable(['Account', 'Method'], Object.keys(acc).map(function (id) { return [(CF.account(id) || {}).name || id, methodLabel(acc[id])]; })) : '') +
+    var el = CF.db.elections[y] || {}, acc = {};
+    var ords = CF.tax.standingOrders().filter(function (o) { return o.effectiveFrom <= y + '-12-31T23:59:59Z'; });
+    return '<h2>Lot identification statement — ' + y + '</h2><p>Default: FIFO. Specific identification applies only where lots were identified at or before the sale through the standing orders listed below. Scope: ' + (y < 2025 && CF.tax.universalBefore2025() ? 'universal (all wallets pooled)' : 'wallet by wallet (Rev. Proc. 2024-28)') + '. ' + (el.electedAt ? 'Reviewed ' + CF.date(el.electedAt) + '.' : '') + '</p>' +
+      (ords.length ? htable(['Account', 'Lot order', 'Applies from', 'Recorded', 'Broker instruction'], ords.map(function (o) { return [o.accountId ? (CF.account(o.accountId) || {}).name || o.accountId : 'All accounts', CF.tax.orderLabel(o.method), CF.date(o.effectiveFrom) + (o.revokedAt ? ' to ' + CF.date(o.revokedAt) : ''), CF.date(o.recordedAt), o.brokerNotified ? 'Given' : 'Not given']; })) : '<p>No standing orders were in effect.</p>') +
       (CF.db.safeHarbor && CF.db.safeHarbor.confirmedAt ? '<p>Safe harbor allocation of unused basis as of January 1, 2025 recorded ' + CF.date(CF.db.safeHarbor.confirmedAt) + ' using the ' + (CF.db.safeHarbor.rule === 'HIGH_BASIS' ? 'highest basis first' : CF.db.safeHarbor.rule === 'LOW_BASIS' ? 'lowest basis first' : 'oldest lots first') + ' rule.</p>' : '');
   }
   function produce(key, fmt, y) {
@@ -151,7 +157,7 @@
           ['Net capital gain or loss', pm(t.net), true],
           ['Ordinary income', money(t.income), true],
           ['Total proceeds', money(t.proceeds), true],
-          ['Cost basis method', methodLabel(x.c.method) + ' · wallet-by-wallet']
+          ['Lot identification', CF.esc(CF.tax.orderSummary(y)) + ' · wallet-by-wallet']
         ]) + '</div>' +
         (x.r.reviewCount ? '<p class="text-[13px] text-amber-800">' + plural(x.r.reviewCount, 'review item') + ' still open.</p>' : '') + '</form>',
       footer: ui.btn('Cancel', { data: 'data-close' }) + ui.btn('Mark as filed', { kind: 'primary', data: 'data-dofile' }),
@@ -169,17 +175,25 @@
       }
     });
   }
-  function unlockYear(y) {
-    CF.confirm('Unlock ' + y + '?', 'The filed snapshot is removed and the cost basis method can be changed again.', 'Unlock year', function () {
-      delete CF.db.filings[y];
-      logActivity('Unlocked tax year ' + y);
-      CF.save(); CF.toast('Tax year ' + y + ' unlocked'); CF.go('/reports');
-    }, true);
+  function startAmendment(y) {
+    CF.confirm('Start an amendment for ' + y + '?', 'The filed return stays as it was. You can then change ' + y + ', and every change is tracked as a difference for Form 1040-X. The amendment window closes ' + CF.date(CF.statuteDate(y)) + '.', 'Start amendment', function () {
+      CF.startAmendment(y); CF.save(); CF.toast('Amendment started for ' + y); CF.go('/reports/changes');
+    });
+  }
+  function closeAmendment(y) {
+    CF.confirm('Mark the amended ' + y + ' return as filed?', 'The current figures become the new filed snapshot and ' + y + ' is locked again. The original filing stays in the history.', 'Mark amended return as filed', function () {
+      var f = CF.db.filings[y];
+      f.history = (f.history || []).concat([{ filedAt: f.filedAt, snapshot: f.snapshot, amendedAt: CF.NOW }]);
+      f.amendedFiledAt = CF.NOW; f.snapshot = null; f.driftSeed = 0; delete f.amendment;
+      CF.tax.snapshot(y);
+      logActivity('Marked the amended ' + y + ' return as filed');
+      CF.save(); CF.render(); CF.toast(y + ' locked with the amended figures');
+    });
   }
 
   function head(x, active) {
     var so0 = CF.signoffFor ? CF.signoffFor(x.y) : null;
-    var tag = (so0 ? ui.tag(so0.status === 'APPROVED' ? 'Approved by preparer' : 'Reviewed by preparer', 'info') + ' ' : '') + (x.filed ? ui.tag('Filed ' + CF.date(x.filed.filedAt), 'neutral') : x.r.reviewCount ? '<a href="#/review" title="' + plural(x.r.reviewCount, 'review item') + ' open">' + ui.tag('Draft', 'warn') + '</a>' : ui.tag('Ready to file', 'good'));
+    var tag = (so0 ? (so0.stale ? ui.tag('Changed since ' + (so0.status === 'APPROVED' ? 'approval' : 'review') + ' · re-review needed', 'warn') : ui.tag(so0.status === 'APPROVED' ? 'Approved by preparer' : 'Reviewed by preparer', 'info')) + ' ' : '') + (x.filed ? (CF.amending(x.y) ? ui.tag('Amendment open', 'warn') + ' ' : '') + ui.tag('Filed ' + CF.date(x.filed.filedAt), 'neutral') : x.r.reviewCount ? '<a href="#/review" title="' + plural(x.r.reviewCount, 'review item') + ' open">' + ui.tag('Draft', 'warn') + '</a>' : ui.tag('Ready to file', 'good'));
     var tabs = [
       { key: 'summary', label: 'Summary', href: '#/reports' },
       { key: '8949', label: 'Form 8949', href: '#/reports/8949' },
@@ -190,7 +204,7 @@
       { key: 'downloads', label: 'Downloads', href: '#/reports/downloads' }
     ];
     if (x.filed) tabs.push({ key: 'changes', label: 'Changes since filing', href: '#/reports/changes', count: x.drift && x.drift.changed ? x.drift.rows.filter(function (r) { return Math.abs(r.diff) >= 0.01; }).length : null });
-    var meta = 'Tax year ' + x.y + ' · <a href="#/settings/tax-profile" class="text-slate-700 hover:text-slate-950 underline-offset-2 hover:underline">' + methodLabel(x.c.method) + '</a> · wallet-by-wallet';
+    var meta = 'Tax year ' + x.y + ' · <a href="#/settings/tax-profile" class="text-slate-700 hover:text-slate-950 underline-offset-2 hover:underline">' + (function () { var n = CF.tax.standingOrders().filter(function (o) { return o.effectiveFrom <= x.y + '-12-31T23:59:59Z' && (!o.revokedAt || o.revokedAt > x.y + '-01-01'); }).length; return n ? 'FIFO + ' + n + ' standing order' + (n > 1 ? 's' : '') : 'FIFO'; })() + '</a> · wallet-by-wallet';
     var actions = (canEdit() ? ui.btn(CF.icon('dots', 'w-4 h-4'), { data: 'data-rmore', title: 'More actions', cls: 'px-2.5' }) : '') +
       ui.btn(CF.icon('download', 'w-4 h-4') + 'Download package', { kind: 'primary', data: 'data-dlpkg', disabled: !canExport() });
     var banner = x.filed && x.drift && x.drift.changed && active !== 'changes' ?
@@ -203,10 +217,12 @@
       if (m) {
         var so = CF.signoffFor ? CF.signoffFor(x.y) : null, isClient = CF.workspace().kind === 'Client';
         var soItems = isClient ? [so && so.status === 'APPROVED' ? { label: 'Reopen sign-off', onClick: function () { CF.setSignoff(x.y, null); CF.render(); CF.toast('Sign-off reopened'); } } : { label: so ? 'Approve for filing' : 'Mark as reviewed by preparer', onClick: function () { CF.setSignoff(x.y, so ? 'APPROVED' : 'REVIEWED'); logActivity((so ? 'Approved ' : 'Reviewed ') + x.y + ' for filing'); CF.render(); CF.toast(so ? 'Approved for filing' : 'Marked as reviewed'); } }, '-'] : [];
-        CF.menu(m, soItems.concat(x.filed ? [{ label: 'Unlock ' + x.y, danger: true, onClick: function () { unlockYear(x.y); } }] :
+        CF.menu(m, soItems.concat(x.filed ? (CF.amending(x.y) ? [{ label: 'Mark amended return as filed', onClick: function () { closeAmendment(x.y); } }] : [{ label: 'Start an amendment', onClick: function () { startAmendment(x.y); } }]) :
           [{ label: 'Mark ' + x.y + ' as filed', onClick: function () { markFiledPanel(x); } }]));
         return;
       }
+      if (e.target.closest('[data-start-amend]')) { startAmendment(x.y); return; }
+      if (e.target.closest('[data-close-amend]')) { closeAmendment(x.y); return; }
       if (e.target.closest('[data-dlpkg]')) { download('CPA package ' + x.y, x.y, 'package'); return; }
       var b = e.target.closest('[data-dl]');
       if (b) download(b.getAttribute('data-dl'), x.y, b.getAttribute('data-key'), b.getAttribute('data-fmt'));
@@ -222,7 +238,7 @@
     var rows = [['Federal income tax on crypto', money(e.incomeTax)], ['Net investment income tax (3.8%)', e.niit ? money(e.niit) : '<span class="text-mute">Below threshold</span>'], e.se ? ['Self-employment tax (Schedule SE)', money(e.se)] : null, [(prof.state || 'State') + ' income tax · ' + e.stateRate + '%', e.state ? money(e.state) : '<span class="text-mute">None</span>'], ['<span class="font-semibold text-slate-950">Total estimated</span>', '<span class="font-semibold text-slate-950">' + money(e.total) + '</span>']].filter(Boolean);
     return '<section class="bg-white border border-line rounded"><div class="flex items-center justify-between gap-3 px-4 h-12 border-b border-line"><h2 class="text-[14px] font-semibold text-slate-950">Estimated tax on crypto</h2><a href="#/settings/tax-profile" class="text-[12px] text-mute hover:text-slate-950">Tax profile</a></div>' +
       '<dl class="divide-y divide-line">' + rows.map(function (r) { return '<div class="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]"><dt class="text-slate-700">' + r[0] + '</dt><dd class="num">' + r[1] + '</dd></div>'; }).join('') + '</dl>' +
-      '<p class="px-4 py-3 border-t border-line text-[12px] text-mute">' + CF.esc(e.marginalNote) + '. Assumes ' + CF.money(e.otherIncome, { whole: true }) + ' of other income, ' + CF.filingLabel(e.filingStatus).toLowerCase() + ', standard deduction' + (e.carryover.st || e.carryover.lt ? ', ' + money(e.carryover.st + e.carryover.lt) + ' loss carried in' : '') + (e.lossCarried ? ', ' + money(e.lossCarried) + ' loss carried to ' + (x.y + 1) : '') + '.</p></section>';
+      '<p class="px-4 py-3 border-t border-line text-[12px] text-mute">' + CF.esc(e.marginalNote) + '. ' + (e.otherIncomeKnown ? 'Assumes ' + CF.money(e.otherIncome, { whole: true }) + ' of other income' : 'Other income not entered, so brackets assume none') + (e.otherCapEntered ? ', the other capital gains you entered' : ', no non-crypto capital gains') + ', ' + CF.filingLabel(e.filingStatus).toLowerCase() + ', standard deduction' + (e.carryover.st || e.carryover.lt ? ', ' + money(e.carryover.st + e.carryover.lt) + ' loss carried in' : '') + (e.lossCarried ? ', ' + money(e.lossCarried) + ' loss carried to ' + (x.y + 1) : '') + '.</p></section>';
   }
   function daqPanel(x) {
     var d = CF.tax.digitalAssetAnswer(x.y);
@@ -325,12 +341,12 @@
         ['Gain or (loss) (h)', fpm(d.gain), true]
       ]) +
         (d.missingBasis ? '<p class="mt-4 text-[13px] text-amber-800">Part of this sale has no traceable cost basis and is reported with a $0 basis. <a href="#/review" class="underline underline-offset-2">Resolve in Review</a></p>' : '') +
-        '<h3 class="mt-6 mb-2 text-[13px] font-semibold text-slate-950">Lots used' + (d.specificId ? ' <span class="ml-1">' + ui.tag('Specific ID', 'info') + '</span>' : ' <span class="text-mute font-normal">· ' + methodLabel(x.c.method) + '</span>') + '</h3>' +
+        '<h3 class="mt-6 mb-2 text-[13px] font-semibold text-slate-950">Lots used' + (d.specificId ? ' <span class="ml-1">' + ui.tag('Specific ID', 'info') + '</span>' : ' <span class="text-mute font-normal">· ' + CF.tax.orderLabel(d.method) + '</span>') + '</h3>' +
         '<div class="border border-line rounded overflow-x-auto"><table class="w-full text-[13px]" style="min-width:420px"><thead class="bg-wash text-[12px] text-mute"><tr><th class="px-3 py-2 text-left font-medium">Acquired</th><th class="px-3 py-2 text-left font-medium">Bought in</th><th class="px-3 py-2 text-right font-medium">Quantity</th><th class="px-3 py-2 text-right font-medium">Cost per unit</th><th class="px-3 py-2 text-right font-medium">Basis</th></tr></thead><tbody>' + lotsRows + '</tbody></table></div>';
     }
     function detailFoot() {
       return '<span class="mr-auto">' + ui.btn('View transaction', { kind: 'ghost', href: '#/transactions/' + d.txId }) + '</span>' +
-        (d.specificId ? ui.btn('Revert to ' + x.c.method, { data: 'data-revert', disabled: !canEdit() }) : '') +
+        (d.specificId ? ui.btn('Revert to ' + CF.tax.orderLabel(d.method), { data: 'data-revert', disabled: !canEdit() }) : '') +
         ui.btn('Choose specific lots', { kind: 'primary', data: 'data-choose', disabled: !canEdit() || !tx });
     }
     function lotsBody() {
@@ -352,7 +368,7 @@
         (cands.length ? '<div class="mt-4 border border-line rounded overflow-x-auto"><table class="w-full text-[13px]" style="min-width:560px"><thead class="bg-wash text-[12px] text-mute"><tr><th class="px-3 py-2 text-left font-medium">Acquired</th><th class="px-3 py-2 text-right font-medium">Available</th><th class="px-3 py-2 text-right font-medium">Cost per unit</th><th class="px-3 py-2 text-left font-medium">At sale</th><th class="px-3 py-2 text-right font-medium">Use quantity</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
           '<p class="mt-4 text-[13px] text-amber-800">No lots were available in this account before the sale.</p>') +
         '<div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px]"><span data-total></span><span data-gain class="text-mute"></span></div>' +
-        '<label class="mt-4 flex items-start gap-2.5 border border-line rounded px-3 py-2.5 text-[13px] cursor-pointer"><input type="checkbox" data-attest class="mt-0.5 accent-slate-900"' + (((CF.db.lotOverrideMeta || {})[d.txId] || {}).attested ? ' checked' : '') + '><span><span class="block font-medium text-slate-950">I identified these lots at or before the time of the sale</span><span class="block text-[12px] text-mute">For example a standing order with the broker or a written record made before the trade. Without it, the IRS treats the sale as ' + methodLabel(x.c.method) + ' and we flag it in Review.</span></span></label>';
+        '<label class="mt-4 flex items-start gap-2.5 border border-line rounded px-3 py-2.5 text-[13px] cursor-pointer"><input type="checkbox" data-attest class="mt-0.5 accent-slate-900"' + (((CF.db.lotOverrideMeta || {})[d.txId] || {}).attested ? ' checked' : '') + '><span><span class="block font-medium text-slate-950">I identified these lots at or before the time of the sale</span><span class="block text-[12px] text-mute">For example a standing order with the broker or a written record made before the trade. Without it, the IRS treats the sale as ' + CF.tax.orderLabel(d.method) + ' and we flag it in Review.</span></span></label>';
     }
     function lotsFoot() { return ui.btn('Cancel', { data: 'data-back' }) + ui.btn('Save lots', { kind: 'primary', data: 'data-savelots', disabled: true }); }
     var dr = CF.drawer({
@@ -404,18 +420,16 @@
               CF.db.lotOverrides[d.txId] = chosen; CF.save(); close(); CF.render();
               CF.toastUndo('Specific lots saved', function () { if (prev) CF.db.lotOverrides[d.txId] = prev; else delete CF.db.lotOverrides[d.txId]; CF.save(); CF.render(); });
             };
-            if (x.filed) CF.confirm('Change a filed year?', 'Tax year ' + x.y + ' is filed. This creates a difference from the filed figures.', 'Save anyway', apply);
-            else apply();
+            CF.requireOpen([x.y], apply);
             return;
           }
           if (e.target.closest('[data-revert]')) {
             var prevO = CF.db.lotOverrides[d.txId];
             var revert = function () {
               delete CF.db.lotOverrides[d.txId]; CF.save(); close(); CF.render();
-              CF.toastUndo('Reverted to ' + x.c.method, function () { CF.db.lotOverrides[d.txId] = prevO; CF.save(); CF.render(); });
+              CF.toastUndo('Reverted to ' + CF.tax.orderLabel(d.method), function () { CF.db.lotOverrides[d.txId] = prevO; CF.save(); CF.render(); });
             };
-            if (x.filed) CF.confirm('Change a filed year?', 'Tax year ' + x.y + ' is filed. This creates a difference from the filed figures.', 'Revert anyway', revert);
-            else revert();
+            CF.requireOpen([x.y], revert);
           }
         });
       }
@@ -483,7 +497,7 @@
   function scheduleDPage() {
     var x = ctx(), y = x.y, sd = schedD(y);
     var l1 = sd.l1, l2 = sd.l2, l3 = sd.l3, l6 = sd.l6, l7 = sd.l7, l8 = sd.l8, l9 = sd.l9, l10 = sd.l10, l14 = sd.l14, l15 = sd.l15, l16 = sd.l16, limit = sd.limit;
-    var coSrc = sd.co.source === 'AUTO' ? 'Carried from your ' + sd.co.fromYear + ' Schedule D automatically' : sd.co.source === 'OVERRIDE' ? 'Entered manually in Tax settings' : 'From Tax settings (first year in CoinFetchr)';
+    var coSrc = sd.co.source === 'AS_FILED' ? 'Carried from your ' + sd.co.fromYear + ' Schedule D as filed' : sd.co.source === 'AUTO' ? 'Carried from your ' + sd.co.fromYear + ' Schedule D (not yet filed, current figures)' : sd.co.source === 'OVERRIDE' ? 'Entered manually in Tax settings' : 'From Tax settings (first year in CoinFetchr)';
     function line(n, desc, s, strong) { return { n: n, desc: desc, s: s, strong: strong }; }
     function onlyH(n, desc, h, strong) { return { n: n, desc: desc, h: h, strong: strong }; }
     var cols = [
@@ -498,16 +512,18 @@
       line('1b', 'Totals for all transactions reported on Form 8949 with Box A or G checked', l1),
       line('2', 'Totals for all transactions reported on Form 8949 with Box B or H checked', l2),
       line('3', 'Totals for all transactions reported on Form 8949 with Box C or I checked', l3),
+    ].concat(sd.oc.entered ? [onlyH('—', 'Other short-term gains and losses you entered (stocks, funds, K-1s)', sd.oc.st)] : []).concat([
       onlyH('6', 'Short-term capital loss carryover from your prior-year Capital Loss Carryover Worksheet', l6),
       onlyH('7', 'Net short-term capital gain or (loss)', l7, true)
-    ] });
+    ]) });
     var p2 = ui.table({ columns: cols, minW: '760px', rowClick: false, rows: [
       line('8b', 'Totals for all transactions reported on Form 8949 with Box D or J checked', l8),
       line('9', 'Totals for all transactions reported on Form 8949 with Box E or K checked', l9),
       line('10', 'Totals for all transactions reported on Form 8949 with Box F or L checked', l10),
+    ].concat(sd.oc.entered ? [onlyH('—', 'Other long-term gains and losses you entered (stocks, funds, K-1s, distributions)', sd.oc.lt)] : []).concat([
       onlyH('14', 'Long-term capital loss carryover from your prior-year Capital Loss Carryover Worksheet', l14),
       onlyH('15', 'Net long-term capital gain or (loss)', l15, true)
-    ] });
+    ]) });
     var p3rows = [onlyH('16', 'Combine lines 7 and 15', l16, true)];
     if (sd.l18) p3rows.push(onlyH('18', '28% rate gain from collectibles (NFTs treated as collectibles)', sd.l18));
     if (l16 < 0) p3rows.push(onlyH('21', 'Capital loss you can deduct this year (smaller of the loss or ' + CF.money(limit, { whole: true }) + ')', Math.max(l16, -limit), true));
@@ -515,6 +531,7 @@
     var note = l16 < 0 ? '<p class="mt-3 text-[13px] text-mute">Up to ' + CF.money(limit, { whole: true }) + ' is deductible this year; ' + money(Math.min(0, l16 + limit)) + ' carries over to ' + (y + 1) + '.</p>' : '';
     var html = head(x, 'schedule-d') +
       '<div class="flex justify-end -mt-2 mb-4">' + dlBtn('Schedule D', 'scheduled', x) + '</div>' +
+      '<div class="mb-6">' + (sd.oc.entered ? ui.banner('info', 'Includes the other capital gains and losses you entered for ' + y + ' (short-term ' + money(sd.oc.st) + ', long-term ' + money(sd.oc.lt) + '). <a href="#/settings/tax-profile" class="underline underline-offset-2">Change</a>') : ui.banner('warn', '<strong>Crypto portion only.</strong> Lines 7, 15, 16 and 21 and the carryover reflect crypto sales only. If you also sold stocks or funds, or have K-1s or capital gain distributions, <a href="#/settings/tax-profile" class="underline underline-offset-2">enter those totals for ' + y + '</a> so these lines match your full return.')) + '</div>' +
       '<div class="space-y-10">' +
       '<section>' + ui.section('Part I — Short-term capital gains and losses') + p1 + '</section>' +
       '<section>' + ui.section('Part II — Long-term capital gains and losses') + p2 + '</section>' +
@@ -723,8 +740,17 @@
       columns: [
         { label: 'Date', render: function (d) { return '<span class="num whitespace-nowrap">' + CF.dateShort(d.date) + '</span>'; } },
         { label: 'Asset', render: function (d) { return CF.num(d.qty, 8) + ' ' + CF.esc(d.asset); } },
-        { label: 'Value when lost', align: 'right', render: function (d) { return money(d.fmv); } },
-        { label: 'Loss (your basis)', align: 'right', render: function (d) { return '<span class="font-medium text-slate-950">' + money(d.loss) + '</span>'; } }
+        { label: 'Your basis', align: 'right', render: function (d) { return money(d.loss); } },
+        { label: 'Discovered in', render: function (d) { return '<select data-theft="' + d.txId + '" data-k="theftDiscoveredYear" class="cf-input" style="height:30px;width:auto"' + (canEdit() ? '' : ' disabled') + '>' + [0, 1, 2].map(function (k) { var yy = Number(d.date.slice(0, 4)) + k; return '<option value="' + yy + '"' + (yy === d.discoveredYear ? ' selected' : '') + '>' + yy + '</option>'; }).join('') + '</select>'; } },
+        { label: 'Situation', render: function (d) { return '<div class="space-y-1 text-[12px]">' + [['theftProfitMotive', 'Held for investment', d.profitMotive], ['theftRecoveryPending', 'Still pursuing recovery', d.recoveryPending], ['theftPonzi', 'Ponzi-type scheme', d.ponzi]].map(function (o) { return '<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-theft="' + d.txId + '" data-k="' + o[0] + '"' + (o[2] ? ' checked' : '') + (canEdit() ? '' : ' disabled') + '>' + o[1] + '</label>'; }).join('') + '</div>'; } },
+        { label: 'Deductible in ' + y, align: 'right', render: function (d) { var note = { PERSONAL: 'Personal theft · not deductible', SAFE_HARBOR: 'Rev. Proc. 2009-20 safe harbor · ' + (d.recoveryPending ? '75%' : '95%'), DEFERRED: 'Deferred until recovery is resolved', DEDUCTIBLE: 'Form 4684 Section B' }[d.status]; return '<span class="font-medium text-slate-950 num">' + money(d.deductible) + '</span><span class="block text-[11px] text-mute">' + note + '</span>'; } }
+      ] });
+    var abandoned = ui.table({ minW: '560px', rowClick: false, rows: c.nondeductible || [], empty: 'No abandoned or worthless tokens recorded in ' + y + '.',
+      columns: [
+        { label: 'Date', render: function (d) { return '<span class="num whitespace-nowrap">' + CF.dateShort(d.date) + '</span>'; } },
+        { label: 'Asset', render: function (d) { return CF.num(d.qty, 8) + ' ' + CF.esc(d.asset); } },
+        { label: 'Account', render: function (d) { return acctName(d.accountId); } },
+        { label: 'Basis given up', align: 'right', render: function (d) { return money(d.basis); } }
       ] });
     var foreign = ui.table({ minW: '640px', rowClick: false, rows: fa.accounts, empty: 'No accounts at exchanges outside the US.',
       columns: [
@@ -743,11 +769,22 @@
     var html = head(x, 'other') + '<div class="space-y-10">' +
       sec('Donations', 'Form 8283 and Schedule A', dl('Donations and gifts', 'donations'), donations + (c.donations.length ? '<p class="mt-2 text-[12px] text-mute">Crypto held over a year is deductible at fair market value, otherwise at the lower of value or basis. Over $5,000 needs a qualified appraisal (Section B). Only if you itemize.</p>' : '')) +
       sec('Gifts sent', 'Form 709', '', gifts) +
-      sec('Theft and scam losses', 'Form 4684 Section B', '', thefts + '<p class="mt-2 text-[12px] text-mute">Losses from schemes you entered to make a profit can be deductible. Personal losses (lost keys, hacks of personal wallets) generally are not.</p>') +
+      sec('Theft and scam losses', 'Form 4684 Section B', '', thefts + '<p class="mt-2 text-[12px] text-mute">Theft of crypto you held for investment, including phishing, compromised accounts and fake platforms, can be deductible in the year you discover it, once there is no reasonable prospect of recovery (IRS CCA 202511015). While you are still pursuing recovery the loss is deferred. Ponzi-type schemes can use the Rev. Proc. 2009-20 safe harbor. Theft of crypto not held for profit, and lost keys with no theft, are not deductible.</p>') +
+      sec('Abandoned or worthless tokens', 'No current deduction', '', abandoned + '<p class="mt-2 text-[12px] text-mute">Abandoning a token is not a sale or exchange, so it does not go on Form 8949 (CCA 202302011). If a token can still be sold, selling it, even for a fraction of a cent, records a deductible capital loss instead.</p>') +
       sec('Foreign accounts', 'FBAR and Form 8938', dl('Foreign accounts', 'foreign'), foreign + '<p class="mt-2 text-[12px] text-mute">' + (fa.fbar ? '<strong class="text-amber-800">Your foreign accounts were above $10,000 combined at some point in ' + y + '.</strong> ' : '') + 'FinCEN has not yet required crypto-only accounts on the FBAR, but many preparers report them. Form 8938 applies above $50,000 at year end ($75,000 at any time) for single filers in the US.</p>') +
       sec('Holdings at year end', CF.date(at), dl('Year-end holdings', 'holdings'), holdT) +
       '</div>';
-    return { html: wrap(html), mount: function (app) { bindHead(root(app), x); } };
+    return { html: wrap(html), mount: function (app) {
+      bindHead(root(app), x);
+      root(app).addEventListener('change', function (e) {
+        var el = e.target.closest('[data-theft]'); if (!el || !canEdit()) return;
+        var id = el.getAttribute('data-theft'), k = el.getAttribute('data-k'), v = el.type === 'checkbox' ? el.checked : Number(el.value);
+        var ty = Number((CF.txById(id) || {}).date.slice(0, 4));
+        CF.requireOpen([ty, k === 'theftDiscoveredYear' ? v : y], function () {
+          CF.withUndo('Theft loss updated', function () { CF.db.resolutions[id] = Object.assign({}, CF.db.resolutions[id]); CF.db.resolutions[id][k] = v; logActivity('Updated theft loss details for ' + id); });
+        });
+      });
+    } };
   }
 
   function downloadsPage() {
@@ -768,7 +805,7 @@
       { key: 'foreign', name: 'Foreign accounts', desc: 'Highest and year-end values for FBAR and Form 8938', fmt: 'CSV' },
       { key: 'holdings', name: 'Year-end holdings', desc: 'Quantity, value and basis per account', fmt: 'CSV' },
       { key: 'ledger', name: 'Transaction ledger', desc: 'Every transaction in ' + y, fmt: 'CSV' },
-      { key: 'method', name: 'Cost basis method statement', desc: methodLabel(x.c.method) + ', wallet-by-wallet', fmt: 'PDF' }
+      { key: 'method', name: 'Lot identification statement', desc: 'Default FIFO and the dated standing orders in effect, wallet-by-wallet', fmt: 'PDF' }
     ].filter(Boolean);
     var viewOnly = !canExport();
     var lockedPlan = locked();
@@ -814,11 +851,14 @@
         { label: 'Difference', align: 'right', render: function (r) { return Math.abs(r.diff) < 0.01 ? '<span class="text-mute">—</span>' : '<span class="num font-medium text-amber-800">' + (r.diff > 0 ? '+' : '−') + CF.money(Math.abs(r.diff)) + '</span>'; } }
       ]
     });
+    var amending = CF.amending(y);
     var html = head(x, 'changes') +
+      '<div class="mb-6">' + (amending ? ui.banner('warn', '<strong>Amendment open since ' + CF.date(x.filed.amendment.openedAt) + '.</strong> ' + y + ' can be edited, and every change below is a difference from the filed return. When the amended return is filed, lock the year again with the new figures. <button type="button" data-close-amend class="ml-1 font-medium underline underline-offset-2">Mark amended return as filed</button>') : ui.banner('info', '<strong>' + y + ' is filed and locked.</strong> Transactions in this year cannot be edited directly. To change them, start an amendment; the window closes ' + CF.date(CF.statuteDate(y)) + '. <button type="button" data-start-amend class="ml-1 font-medium underline underline-offset-2">Start an amendment</button>')) + '</div>' +
       '<div class="space-y-8">' +
       '<section>' + ui.kv([
-        ['Filed', CF.date(x.filed.filedAt)],
-        ['Cost basis method', methodLabel(x.c.method)],
+        ['Filed', CF.date(x.filed.filedAt) + (x.filed.amendedFiledAt ? ' · amended return filed ' + CF.date(x.filed.amendedFiledAt) : '')],
+        ['Lot identification', CF.esc(CF.tax.orderSummary(y))],
+        ['Amendment window closes', CF.date(CF.statuteDate(y))],
         ['Status', d.changed ? ui.status('Changed since filing', 'warn') : ui.status('No changes since filing', 'good')]
       ], { boxed: true }) + '</section>' +
       '<section>' + ui.section('Filed vs current', { actions: ui.btn(CF.icon('download', 'w-4 h-4') + 'Difference report', { size: 'sm', data: 'data-dl="Difference report ' + y + ' (PDF)" data-key="diff" data-fmt="PDF"', disabled: !canExport() }) }) + table + '</section>' +
@@ -838,67 +878,92 @@
 
   CF.renderMethodSection = function (year) {
     var y = year || CF.year();
-    var el0 = CF.db.elections[y] || { method: 'FIFO', scope: 'WALLET' };
+    var el0 = CF.db.elections[y] || {};
     var filed = CF.db.filings[y] || null;
-    var elected = el0.method || 'FIFO';
+    var orders = CF.tax.standingOrders().slice().sort(function (a, b) { return a.effectiveFrom < b.effectiveFrom ? 1 : -1; });
+    var today = CF.NOW.slice(0, 10);
     var cmp = CF.tax.compareMethods(y);
-    var base = cmp.find(function (m) { return m.method === elected; }) || cmp[0];
-    var baseTax = CF.tax.estimateTax(base.totals, y);
+    var fifoTax = CF.tax.estimateTax((cmp.find(function (m) { return m.method === 'FIFO'; }) || cmp[0]).totals, y);
     var current = ui.kv([
-      ['Method', '<span class="font-medium">' + methodLabel(elected) + '</span>'],
+      ['Default', 'FIFO applies to every sale not covered by a standing order recorded before it'],
       ['Scope', y < 2025 && CF.tax.universalBefore2025() ? 'Universal · all wallets pooled (allowed before 2025)' : CF.explain('per-wallet', 'Wallet-by-wallet') + (y >= 2025 && CF.tax.universalBefore2025() ? ' · <a href="#/settings/safe-harbor" class="underline underline-offset-2">safe harbor allocation</a>' : '')],
-      ['Status', filed ? ui.status('Locked · filed ' + CF.date(filed.filedAt), 'neutral') : el0.electedAt ? ui.status('Confirmed ' + CF.date(el0.electedAt), 'good') : ui.status('Not confirmed · FIFO applies by default', 'warn')]
+      ['In effect for ' + y, CF.esc(CF.tax.orderSummary(y))],
+      ['Status', filed ? ui.status('Locked · filed ' + CF.date(filed.filedAt), 'neutral') : el0.electedAt ? ui.status('Reviewed ' + CF.date(el0.electedAt), 'good') : ui.status('Not reviewed yet', 'warn')]
     ]);
-    var control = filed ? '' : '<div class="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">' + ui.segmented('method-' + y, [{ value: 'FIFO', label: 'FIFO' }, { value: 'HIFO', label: 'HIFO (standing order)' }, { value: 'LIFO', label: 'LIFO' }], elected) +
-      ui.btn('Confirm <span data-mlabel>' + elected + '</span> for ' + y, { kind: 'primary', data: 'data-confirm-method', disabled: !canEdit() }) + '</div>';
+    var orderTable = orders.length ? ui.table({
+      minW: '720px', rowClick: false, dense: true, rows: orders,
+      columns: [
+        { label: 'Account', render: function (o) { var a = o.accountId ? CF.account(o.accountId) : null; return '<span class="font-medium text-slate-950">' + (a ? CF.esc(a.name) : 'All accounts') + '</span>' + (a && a.broker1099 ? ' ' + ui.tag('1099-DA', 'neutral') : ''); } },
+        { label: 'Lot order', render: function (o) { return CF.tax.orderLabel(o.method); } },
+        { label: 'Applies to sales from', render: function (o) { return CF.date(o.effectiveFrom) + (o.revokedAt ? ' <span class="text-mute">until ' + CF.date(o.revokedAt) + '</span>' : ''); } },
+        { label: 'Recorded', render: function (o) { return '<span class="text-mute">' + CF.date(o.recordedAt) + (o.recordedBy ? ' · ' + CF.esc(o.recordedBy) : '') + '</span>'; } },
+        { label: 'Broker', render: function (o) { var a = o.accountId ? CF.account(o.accountId) : null; if (!a || !a.broker1099) return '<span class="text-mute">—</span>'; return o.brokerNotified ? ui.status('Instruction given', 'good') : ui.status('Not sent to broker', 'warn') + (canEdit() && !o.revokedAt ? ' <button type="button" data-broker-sent="' + o.id + '" class="ml-1 text-[12px] text-slate-700 underline underline-offset-2">Mark as sent</button>' : ''); } },
+        { label: '', align: 'right', render: function (o) { return o.revokedAt || !canEdit() ? '' : '<button type="button" data-revoke-order="' + o.id + '" class="text-[13px] text-slate-700 underline underline-offset-2">End from today</button>'; } }
+      ]
+    }) : '<div class="border border-dashed border-line rounded px-4 py-6 text-center text-[13px] text-mute">No standing orders. Every sale uses FIFO.</div>';
+    var form = !canEdit() ? '' : '<form data-order-form class="mt-4 border border-line rounded p-4 grid md:grid-cols-[1fr_1fr_auto] gap-3 items-end">' +
+      ui.field('Account', '<select name="accountId" class="cf-input"><option value="">All accounts</option>' + CF.db.accounts.map(function (a) { return '<option value="' + a.id + '">' + CF.esc(a.name) + '</option>'; }).join('') + '</select>') +
+      ui.field('Lot order', '<select name="method" class="cf-input">' + ['FIFO', 'HIFO', 'LIFO'].map(function (m) { return '<option value="' + m + '">' + CF.tax.orderLabel(m) + '</option>'; }).join('') + '</select>') +
+      ui.btn('Record standing order', { kind: 'primary', type: 'submit' }) +
+      '<p class="md:col-span-3 text-[12px] text-mute">Applies to sales from ' + CF.date(today) + ' onward. Orders cannot be backdated: lots must be identified at or before each sale. For broker accounts, give the broker the same instruction so the 1099-DA matches.</p></form>';
     var table = ui.table({
       minW: '700px', rowClick: false, dense: true, rows: cmp,
       columns: [
-        { label: 'Method', render: function (m) { return '<span class="font-medium text-slate-950">' + methodLabel(m.method) + '</span>' + (m.method === elected ? ' ' + ui.tag(el0.electedAt ? 'Elected' : 'Default', 'neutral') : ''); } },
+        { label: 'Lot order', render: function (m) { return '<span class="font-medium text-slate-950">' + CF.tax.orderLabel(m.method) + '</span>'; } },
         { label: 'Short-term', align: 'right', render: function (m) { return pm(m.totals.st); } },
         { label: 'Long-term', align: 'right', render: function (m) { return pm(m.totals.lt); } },
         { label: 'Net', align: 'right', render: function (m) { return pm(m.totals.net); } },
         { label: 'Estimated tax', align: 'right', render: function (m) { return money(CF.tax.estimateTax(m.totals, y)); } },
-        { label: 'vs ' + elected, align: 'right', render: function (m) { if (m.method === elected) return '<span class="text-mute">—</span>'; var d = CF.tax.estimateTax(m.totals, y) - baseTax; return '<span class="num ' + (d < 0 ? 'text-em-dark' : d > 0 ? 'text-red-700' : 'text-slate-950') + '">' + (d > 0 ? '+' : d < 0 ? '−' : '') + CF.money(Math.abs(d)) + '</span>'; } }
+        { label: 'vs FIFO', align: 'right', render: function (m) { if (m.method === 'FIFO') return '<span class="text-mute">—</span>'; var d = CF.tax.estimateTax(m.totals, y) - fifoTax; return '<span class="num ' + (d < 0 ? 'text-em-dark' : d > 0 ? 'text-red-700' : 'text-slate-950') + '">' + (d > 0 ? '+' : d < 0 ? '−' : '') + CF.money(Math.abs(d)) + '</span>'; } }
       ]
     });
-    var accM = el0.accountMethods || {};
-    var brokerWarn = y >= 2026 ? CF.db.accounts.filter(function (a) { return a.broker1099 && (accM[a.id] || elected) !== 'FIFO'; }) : [];
-    var perAcc = y < 2025 && CF.tax.universalBefore2025() ? '' : '<h3 class="mt-8 mb-2 text-[13px] font-semibold text-slate-950">Method per account</h3><p class="text-[12px] text-mute mb-2">Since 2025 each wallet or broker account can use its own method. Brokers report basis with FIFO unless you give them standing instructions.</p>' + ui.table({
-      minW: '560px', rowClick: false, dense: true, rows: CF.db.accounts,
-      columns: [
-        { label: 'Account', render: function (a) { return '<span class="font-medium text-slate-950">' + CF.esc(a.name) + '</span>' + (a.broker1099 ? ' ' + ui.tag('1099-DA', 'neutral') : ''); } },
-        { label: 'Method', render: function (a) { return '<select data-accm="' + a.id + '" class="cf-input" style="height:32px;width:auto"' + (filed || !canEdit() ? ' disabled' : '') + '>' + [['', 'Same as elected (' + elected + ')'], ['FIFO', 'FIFO'], ['HIFO', 'HIFO'], ['LIFO', 'LIFO']].map(function (o) { return '<option value="' + o[0] + '"' + ((accM[a.id] || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; } },
-        { label: 'Note', render: function (a) { var m = accM[a.id] || elected; return a.broker1099 && m !== 'FIFO' && y >= 2026 ? '<span class="text-[12px] text-amber-800">Broker reports FIFO · code B needed unless you gave standing instructions</span>' : '<span class="text-[12px] text-mute">—</span>'; } }
-      ]
-    });
-    var html = '<div data-method-section="' + y + '">' + (brokerWarn.length ? '<div class="mb-4">' + ui.banner('warn', '<strong>' + brokerWarn.map(function (a) { return a.name; }).join(' and ') + ' report cost basis using FIFO.</strong> With ' + methodLabel(elected) + ' your Form 8949 will differ from the 1099-DA unless you gave the broker standing instructions.') + '</div>' : '') + current + control + perAcc +
-      '<h3 class="mt-8 mb-2 text-[13px] font-semibold text-slate-950">What-if comparison · ' + y + '</h3>' + table +
-      '<p class="mt-2 text-[12px] text-mute">Specific identification requires identifying lots at or before each sale. Filed years cannot be changed.</p></div>';
+    var brokerWarn = orders.filter(function (o) { var a = o.accountId ? CF.account(o.accountId) : null; return !o.revokedAt && o.method !== 'FIFO' && a && a.broker1099 && !o.brokerNotified; });
+    var html = '<div data-method-section="' + y + '">' +
+      ui.banner('info', '<strong>There is no yearly method election for crypto.</strong> FIFO applies unless specific lots were identified at or before each sale, for example through a standing order. A standing order only affects sales made after you record it.') +
+      (brokerWarn.length ? '<div class="mt-3">' + ui.banner('warn', '<strong>' + brokerWarn.map(function (o) { return CF.account(o.accountId).name; }).join(' and ') + ' will report basis with FIFO.</strong> Your standing order is recorded here but not with the broker, so Form 8949 will need code B adjustments. Give the broker the same instruction, then mark it as sent.') + '</div>' : '') +
+      '<div class="mt-5">' + current + '</div>' +
+      '<h3 class="mt-8 mb-2 text-[13px] font-semibold text-slate-950">Standing orders</h3>' + orderTable + form +
+      '<h3 class="mt-8 mb-1 text-[13px] font-semibold text-slate-950">Illustration · ' + y + ' sales under each lot order</h3>' +
+      '<p class="mb-2 text-[12px] text-mute">For planning future standing orders only. Sales already made keep the order that was in effect when they happened.</p>' + table +
+      (filed ? '' : '<div class="mt-5 flex flex-wrap items-center gap-3">' + ui.btn(el0.electedAt ? 'Reviewed ' + CF.date(el0.electedAt) : 'Mark lot identification as reviewed for ' + y, { kind: el0.electedAt ? 'secondary' : 'primary', data: 'data-review-method', disabled: !canEdit() || !!el0.electedAt }) + '</div>') +
+      '</div>';
     return {
       html: html,
       mount: function (host) {
         var sec = host.querySelector('[data-method-section="' + y + '"]') || host;
-        var sel = elected;
-        sec.addEventListener('change', function (e) {
-          var s2 = e.target.closest('[data-accm]'); if (!s2 || filed || !canEdit()) return;
-          var e3 = CF.db.elections[y] = CF.db.elections[y] || { method: 'FIFO', scope: 'WALLET' };
-          e3.accountMethods = e3.accountMethods || {};
-          if (s2.value) e3.accountMethods[s2.getAttribute('data-accm')] = s2.value; else delete e3.accountMethods[s2.getAttribute('data-accm')];
-          logActivity('Set ' + (s2.value || 'the elected method') + ' for ' + acctName(s2.getAttribute('data-accm')) + ' in ' + y);
-          CF.save(); CF.render(); CF.toast('Method updated for ' + CF.account(s2.getAttribute('data-accm')).name);
+        var frm = sec.querySelector('[data-order-form]');
+        if (frm) frm.addEventListener('submit', function (e) {
+          e.preventDefault(); if (!canEdit()) return;
+          var d = CF.formData(frm), prev = JSON.stringify(CF.db.standingOrders || []);
+          var a = d.accountId ? CF.account(d.accountId) : null;
+          CF.db.standingOrders = CF.db.standingOrders || [];
+          CF.db.standingOrders.push({ id: 'so' + Date.now(), accountId: d.accountId || null, method: d.method, effectiveFrom: today + 'T00:00:00Z', recordedAt: CF.NOW, recordedBy: (CF.me() || {}).firstName ? CF.me().firstName + ' ' + CF.me().lastName : '', brokerNotified: false });
+          logActivity('Recorded standing order: ' + CF.tax.orderLabel(d.method) + ' for ' + (a ? a.name : 'all accounts') + ' from ' + CF.date(today));
+          CF.save(); CF.render();
+          CF.toastUndo('Standing order recorded from ' + CF.date(today), function () { CF.db.standingOrders = JSON.parse(prev); CF.save(); CF.render(); });
         });
         sec.addEventListener('click', function (e) {
-          var b = e.target.closest('[data-seg="method-' + y + '"] button');
-          if (b) { sel = b.getAttribute('data-v'); var l = sec.querySelector('[data-mlabel]'); if (l) l.textContent = sel; return; }
-          if (e.target.closest('[data-confirm-method]')) {
+          var bs = e.target.closest('[data-broker-sent]');
+          if (bs && canEdit()) {
+            var ob = CF.db.standingOrders.find(function (x) { return x.id === bs.getAttribute('data-broker-sent'); });
+            if (ob) { ob.brokerNotified = true; ob.brokerNotifiedAt = CF.NOW; logActivity('Marked standing order as given to ' + CF.account(ob.accountId).name); CF.save(); CF.render(); CF.toast('Broker instruction recorded'); }
+            return;
+          }
+          var r = e.target.closest('[data-revoke-order]');
+          if (r && canEdit()) {
+            var o = CF.db.standingOrders.find(function (x) { return x.id === r.getAttribute('data-revoke-order'); });
+            if (!o) return;
+            o.revokedAt = today + 'T00:00:00Z';
+            logActivity('Ended standing order for ' + (o.accountId ? CF.account(o.accountId).name : 'all accounts') + ' from ' + CF.date(today));
+            CF.save(); CF.render(); CF.toast('Standing order ends today. Later sales use FIFO unless another order applies.');
+            return;
+          }
+          if (e.target.closest('[data-review-method]')) {
             if (!canEdit() || filed) return;
-            var prev = JSON.stringify(CF.db.elections);
             var e2 = CF.db.elections[y] = CF.db.elections[y] || { scope: 'WALLET' };
-            e2.method = sel; e2.electedAt = CF.NOW; if (!e2.scope) e2.scope = 'WALLET';
-            logActivity('Confirmed ' + methodLabel(sel) + ' for tax year ' + y);
-            CF.save(); CF.render();
-            CF.toastUndo(methodLabel(sel) + ' confirmed for ' + y, function () { CF.db.elections = JSON.parse(prev); CF.save(); CF.render(); });
+            e2.electedAt = CF.NOW;
+            logActivity('Reviewed lot identification for tax year ' + y);
+            CF.save(); CF.render(); CF.toast('Lot identification reviewed for ' + y);
           }
         });
       }
@@ -980,8 +1045,8 @@
       CF.db.estPayments = CF.db.estPayments || {}; var paid = CF.db.estPayments[2026] = CF.db.estPayments[2026] || {};
       var qs = [['Q1', '2026-04-15', 'Jan 1 – Mar 31'], ['Q2', '2026-06-15', 'Apr 1 – May 31'], ['Q3', '2026-09-15', 'Jun 1 – Aug 31'], ['Q4', '2027-01-15', 'Sep 1 – Dec 31']];
       content = ui.figures([
-        { label: 'Estimated 2026 federal tax on crypto', value: money(est26) },
-        { label: 'Safe harbor target', value: money(req), sub: 'Smaller of 90% of 2026 or ' + (hi ? '110%' : '100%') + ' of 2025 (' + money(est25) + ')' },
+        { label: 'Extra 2026 federal tax from crypto', value: money(est26) },
+        { label: 'Suggested set-aside', value: money(req), sub: 'Crypto share only. The penalty safe harbor (90% of 2026, or ' + (hi ? '110%' : '100%') + ' of 2025) is based on your total tax after withholding' },
         { label: 'Paid so far', value: money(Object.keys(paid).reduce(function (s0, k) { return s0 + (Number(paid[k]) || 0); }, 0)) },
         { label: 'Next due', value: (qs.find(function (q0) { return q0[1] >= CF.NOW.slice(0, 10); }) || qs[3])[0], sub: CF.date((qs.find(function (q0) { return q0[1] >= CF.NOW.slice(0, 10); }) || qs[3])[1] + 'T12:00:00Z') }
       ]) + '<div class="mt-6">' + ui.table({
@@ -993,7 +1058,7 @@
           { label: 'Paid', align: 'right', render: function (r) { return '<input type="number" min="0" step="any" data-estpay="' + r[0] + '" value="' + (paid[r[0]] != null ? paid[r[0]] : '') + '" class="cf-input num text-right inline-block" style="height:32px;width:120px"' + (canEdit() ? '' : ' disabled') + '>'; } },
           { label: 'Status', render: function (r) { var pv = Number(paid[r[0]]) || 0; return pv >= req / 4 - 0.5 ? ui.status('Paid', 'good') : r[1] < CF.NOW.slice(0, 10) ? ui.status(pv ? 'Underpaid' : 'Missed', 'bad') : ui.status('Upcoming', 'muted'); } }
         ]
-      }) + '</div><p class="mt-3 text-[12px] text-mute">Pay at IRS Direct Pay with Form 1040-ES. Paying the safe harbor amount on time avoids the underpayment penalty even if you owe more at filing. Covers crypto only; add tax on wages and other income separately.</p>';
+      }) + '</div><p class="mt-3 text-[12px] text-mute">Pay at IRS Direct Pay with Form 1040-ES. These amounts cover the extra tax from crypto only. Whether you meet the underpayment safe harbor depends on your total tax and withholding for the whole return, so confirm the quarterly amounts with your preparer.</p>';
     } else {
       content = ui.table({
         minW: '720px', rowClick: false, rows: soon, empty: 'No lots with a gain turn long-term in the next 90 days.',
@@ -1076,7 +1141,7 @@
               lots.forEach(function (l) { if (need <= 1e-12) return; var take = Math.min(l.qty, need); need -= take; basis += take * l.unit; var g = take * (h.price * (1 - feePct) - l.unit); if (l.term === 'LONG') lt += g; else st += g; });
               return { method: order, proceeds: qn * h.price, fee: qn * h.price * feePct, basis: basis, st: st, lt: lt, tax: taxDelta(st, lt) };
             }
-            var electedM = CF.tax.methodFor(simAcc, 2026);
+            var electedM = CF.tax.methodFor(simAcc, CF.NOW);
             var rs = [run('FIFO'), run('HIFO'), run('LIFO')];
             var mine = rs.find(function (s0) { return s0.method === electedM; }) || rs[0];
             var best = rs.reduce(function (a0, b0) { return b0.tax < a0.tax ? b0 : a0; });
@@ -1084,7 +1149,7 @@
             out.innerHTML = ui.table({
               minW: '600px', rowClick: false, dense: true, rows: rs,
               columns: [
-                { label: 'Method', render: function (s) { return '<span class="font-medium text-slate-950">' + methodLabel(s.method) + '</span>' + (s.method === electedM ? ' ' + ui.tag('Elected', 'neutral') : ''); } },
+                { label: 'Method', render: function (s) { return '<span class="font-medium text-slate-950">' + CF.tax.orderLabel(s.method) + '</span>' + (s.method === electedM ? ' ' + ui.tag('Current order', 'neutral') : ''); } },
                 { label: 'Proceeds', align: 'right', render: function (s) { return money(s.proceeds); } },
                 { label: 'Fee', align: 'right', render: function (s) { return money(s.fee); } },
                 { label: 'Cost basis', align: 'right', render: function (s) { return money(s.basis); } },
@@ -1092,7 +1157,7 @@
                 { label: 'Long-term', align: 'right', render: function (s) { return ui.amount(s.lt); } },
                 { label: 'Extra tax', align: 'right', render: function (s) { return money(s.tax); } }
               ]
-            }) + '<p class="mt-3 text-[13px] text-mute">' + (diff > 0.5 ? methodLabel(best.method) + ' would save about <span class="num text-slate-950">' + CF.money(diff) + '</span> versus your elected ' + methodLabel(electedM) + '. Changing method requires standing instructions before the sale.' : 'Your elected method ' + methodLabel(electedM) + ' gives the lowest tax for this sale.') + ' Includes federal, NIIT and state.</p>';
+            }) + '<p class="mt-3 text-[13px] text-mute">' + (diff > 0.5 ? methodLabel(best.method) + ' would save about <span class="num text-slate-950">' + CF.money(diff) + '</span> versus your current order (' + CF.tax.orderLabel(electedM) + '). To use it, record a standing order before you sell and give the broker the same instruction.' : 'Your current order (' + CF.tax.orderLabel(electedM) + ') gives the lowest tax for this sale.') + ' Includes federal, NIIT and state.</p>';
           }
           el.addEventListener('change', function (e) {
             if (e.target.name === 'simAsset') {

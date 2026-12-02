@@ -9,7 +9,7 @@
     GIFT_RECEIVED: 'Gift received', INHERITANCE: 'Inheritance', REBATE: 'Rebate / cashback',
     LP_DEPOSIT: 'Liquidity pool deposit', LP_WITHDRAW: 'Liquidity pool withdrawal', LEND: 'Lend / deposit to protocol', LEND_RETURN: 'Return from protocol',
     LOAN_RECEIVED: 'Loan received', LOAN_REPAID: 'Loan repaid', LIQUIDATION: 'Liquidation', DERIVATIVE_PNL: 'Futures / margin P&L',
-    EXPENSE: 'Spend (payment)', FEE: 'Network fee', GIFT: 'Gift sent', DONATION: 'Donation', THEFT: 'Theft or scam (investment loss)', WORTHLESS: 'Worthless / abandoned', LOST: 'Lost (no deduction)', UNKNOWN: 'Uncategorized'
+    EXPENSE: 'Spend (payment)', FEE: 'Network fee', GIFT: 'Gift sent', DONATION: 'Donation', THEFT: 'Theft or scam', WORTHLESS: 'Abandoned or worthless (no current deduction)', LOST: 'Lost access (no deduction)', UNKNOWN: 'Uncategorized'
   };
   T.CATEGORY_GROUPS = [
     ['Trading', ['TRADE', 'LP_DEPOSIT', 'LP_WITHDRAW', 'LIQUIDATION', 'DERIVATIVE_PNL']],
@@ -110,9 +110,29 @@
   }
   T.takeLots = takeLots;
 
-  T.methodFor = function (accountId, year) {
-    var el = CF.db.elections[year] || CF.db.elections[2026] || {};
-    return (el.accountMethods && el.accountMethods[accountId]) || el.method || 'FIFO';
+  T.ORDER_LABELS = { FIFO: 'First in, first out (FIFO)', HIFO: 'Specific ID · highest cost first', LIFO: 'Specific ID · most recent lots first' };
+  T.orderLabel = function (m) { return T.ORDER_LABELS[m] || T.ORDER_LABELS.FIFO; };
+  T.standingOrders = function () { return CF.db.standingOrders || []; };
+  T.orderFor = function (accountId, when) {
+    var ts = Date.parse(when), best = null;
+    T.standingOrders().forEach(function (o) {
+      if (o.revokedAt && Date.parse(o.revokedAt) <= ts) return;
+      if (o.accountId && o.accountId !== accountId) return;
+      if (Date.parse(o.effectiveFrom) > ts) return;
+      if (!best || o.effectiveFrom > best.effectiveFrom || (o.effectiveFrom === best.effectiveFrom && o.accountId && !best.accountId)) best = o;
+    });
+    return best;
+  };
+  T.methodFor = function (accountId, when) {
+    if (typeof when === 'number') when = when + '-12-31T23:59:59Z';
+    var o = T.orderFor(accountId, when || CF.NOW);
+    return o ? o.method : 'FIFO';
+  };
+  T.orderSummary = function (year) {
+    var end = year ? year + '-12-31T23:59:59Z' : CF.NOW, start = year ? year + '-01-01T00:00:00Z' : null;
+    var active = T.standingOrders().filter(function (o) { return o.effectiveFrom <= end && (!o.revokedAt || !start || o.revokedAt > start); });
+    if (!active.length) return 'FIFO for every account · no standing orders';
+    return active.map(function (o) { var a = o.accountId ? CF.account(o.accountId) : null; return (a ? a.name : 'All accounts') + ': ' + T.orderLabel(o.method).replace('Specific ID · ', '') + ' from ' + CF.date(o.effectiveFrom); }).join(' · ') + ' · FIFO otherwise';
   };
   T.universalBefore2025 = function () { return ((CF.db.elections[2024] || {}).scope || 'UNIVERSAL') === 'UNIVERSAL'; };
   T.specificIdValid = function (txId) {
@@ -126,18 +146,20 @@
     opts = opts || {};
     var end = opts.until ? Date.parse(opts.until) : year ? Date.UTC(year + 1, 0, 1) : Infinity;
     var pools = {}, inflight = {}, lotSeq = 0, lent = {};
-    var disposals = [], income = [], flags = [], donations = [], giftsSent = [], thefts = [], warnings = [];
+    var disposals = [], income = [], flags = [], donations = [], giftsSent = [], thefts = [], nondeductible = [], warnings = [];
     var accounts = {}; CF.db.accounts.forEach(function (a) { accounts[a.id] = a; });
     var universal = T.universalBefore2025();
     var transitioned = !universal;
     var acctQty = {}, shAlloc = [];
     var sh = CF.db.safeHarbor || { rule: 'FIFO' };
     var all = T.effective();
+    var brokerRows = {};
+    Object.keys(CF.db.brokerForms || {}).forEach(function (fy) { var fs = CF.db.brokerForms[fy] || {}; Object.keys(fs).forEach(function (acc) { (fs[acc].rows || []).forEach(function (r) { if (r.disposalId) brokerRows[r.disposalId] = r; }); }); });
     var byId = {}; all.forEach(function (t) { byId[t.id] = t; });
     function key(acc, asset) { return (!transitioned ? '*' : acc) + '|' + asset; }
     function pool(acc, asset) { var k = key(acc, asset); return pools[k] || (pools[k] = []); }
     function track(acc, asset, q) { var k = acc + '|' + asset; acctQty[k] = (acctQty[k] || 0) + q; }
-    function methodOf(t) { return opts.method || T.methodFor(t.accountId, yearOf(t.date)); }
+    function methodOf(t) { return opts.method || T.methodFor(t.accountId, t.date); }
     function addLot(acc, t, unit, extra) {
       var l = { id: 'L' + (++lotSeq), txId: t.id, accountId: acc, asset: t.asset, qty: t.amount, unit: unit, acquired: t.date, origin: acc, missingBasis: false };
       for (var k in (extra || {})) l[k] = extra[k];
@@ -194,10 +216,12 @@
           proceeds: r2(proceeds), fee: r2(f), basis: r2(basis), adjustment: r2(-f), adjCode: f ? 'E' : '',
           gain: r2(gain), term: term, box: box, missingBasis: xs.some(function (x) { return x.lot.missingBasis; }),
           lots: xs.map(function (x) { return { lotId: x.lot.id, acquired: x.lot.acquired, qty: x.qty, unit: x.lot.unit, accountId: x.lot.accountId, origin: x.lot.origin, safeHarbor: !!x.lot.safeHarbor, gift: !!x.lot.gift, inherited: !!x.lot.forceLong }; }),
-          specificId: !!CF.db.lotOverrides[t.id] && T.specificIdValid(t.id), type: t.type, counterAsset: t.counterAsset || null, kind: kind,
+          specificId: !!CF.db.lotOverrides[t.id] && T.specificIdValid(t.id), method: methodOf(t), type: t.type, counterAsset: t.counterAsset || null, kind: kind,
           collectible: !!(t.collectible || (CF.db.collectibles || []).indexOf(t.asset) >= 0)
         };
         for (var k in (extra || {})) d[k] = extra[k];
+        var br = kind === 'SALE' && acc.broker1099 ? brokerRows[d.id] : null;
+        if (br && d.fee && Math.abs(br.brokerProceeds - (d.proceeds - d.fee)) <= 0.5) { d.proceeds = r2(d.proceeds - d.fee); d.adjustment = 0; d.adjCode = ''; d.feeInProceeds = true; }
         disposals.push(d);
       });
     }
@@ -305,7 +329,20 @@
         if (inYear && yearOf(t.date) >= 2025) disposeLots(t, rf.taken, 0, t.valueUsd != null ? t.valueUsd : r2(T.price(t.asset, t.date) * t.amount), 0, 'FEE', { note: 'Network fee' });
         return;
       }
-      if (cat === 'GIFT' || cat === 'DONATION' || cat === 'THEFT') {
+      if (cat === 'THEFT') {
+        var rt = takeLots(p, t.amount, method);
+        var discY = Number(t.theftDiscoveredYear) || yearOf(t.date);
+        if (!year || discY === year) {
+          var basT = rt.taken.reduce(function (s, x) { return s + x.qty * x.lot.unit; }, 0);
+          var rowT = { txId: t.id, accountId: t.accountId, date: t.date, asset: t.asset, qty: t.amount, fmv: r2(t.valueUsd != null ? t.valueUsd : T.price(t.asset, t.date) * t.amount), basis: r2(basT), discoveredYear: discY, recoveryPending: !!t.theftRecoveryPending, ponzi: !!t.theftPonzi, profitMotive: t.theftProfitMotive !== false, loss: r2(basT) };
+          rowT.deductible = !rowT.profitMotive ? 0 : r2(rowT.ponzi ? basT * (rowT.recoveryPending ? 0.75 : 0.95) : rowT.recoveryPending ? 0 : basT);
+          rowT.status = !rowT.profitMotive ? 'PERSONAL' : rowT.ponzi ? 'SAFE_HARBOR' : rowT.recoveryPending ? 'DEFERRED' : 'DEDUCTIBLE';
+          thefts.push(rowT);
+        }
+        pushFeeDisposal(t, inYear);
+        return;
+      }
+      if (cat === 'GIFT' || cat === 'DONATION') {
         var rg = takeLots(p, t.amount, method);
         if (inYear) {
           var fmvG = t.valueUsd != null ? t.valueUsd : r2(T.price(t.asset, t.date) * t.amount);
@@ -315,14 +352,14 @@
           var row = { txId: t.id, accountId: t.accountId, date: t.date, asset: t.asset, qty: t.amount, fmv: r2(fmvG), basis: r2(bas), acquired: acq[0] || null, term: longAll ? 'LONG' : 'SHORT', recipient: t.recipient || t.note || '' };
           if (cat === 'DONATION') { row.deduction = r2(longAll ? fmvG : Math.min(fmvG, bas)); row.appraisal = fmvG > 5000; row.section = fmvG > 5000 ? 'B' : 'A'; donations.push(row); }
           else if (cat === 'GIFT') { row.form709 = fmvG > 19000; giftsSent.push(row); }
-          else { row.loss = r2(bas); thefts.push(row); }
         }
         pushFeeDisposal(t, inYear);
         return;
       }
       if (cat === 'WORTHLESS') {
         var rw = takeLots(p, t.amount, method);
-        if (inYear) disposeLots(t, rw.taken, rw.missing, 0, 0, 'WORTHLESS', { note: 'Worthless or abandoned' });
+        if (inYear) nondeductible.push({ txId: t.id, accountId: t.accountId, date: t.date, asset: t.asset, qty: t.amount, basis: r2(rw.taken.reduce(function (s, x) { return s + x.qty * x.lot.unit; }, 0)) });
+        pushFeeDisposal(t, inYear);
         return;
       }
       if (cat === 'TRADE' || cat === 'EXPENSE' || cat === 'LP_DEPOSIT' || cat === 'LIQUIDATION') {
@@ -360,7 +397,7 @@
       income = income.filter(function (i) { return i.tx.accountId === opts.accountId; });
       flags = flags.filter(function (f) { return f.tx.accountId === opts.accountId; });
     }
-    if (year && year >= 2026) CF.db.accounts.forEach(function (a) { var m = opts.method || T.methodFor(a.id, year); if (a.broker1099 && m !== 'FIFO') warnings.push({ type: 'BROKER_METHOD', accountId: a.id, method: m }); });
+    if (year && year >= 2026) CF.db.accounts.forEach(function (a) { var m = opts.method || T.methodFor(a.id, year); var so = T.orderFor(a.id, year + '-12-31T23:59:59Z'); if (a.broker1099 && m !== 'FIFO' && !(so && so.brokerNotified)) warnings.push({ type: 'BROKER_METHOD', accountId: a.id, method: m }); });
 
     var biz = (CF.db.taxProfile && CF.db.taxProfile.businessIncome) || {};
     var tot = { stGain: 0, stLoss: 0, ltGain: 0, ltLoss: 0, proceeds: 0, basis: 0, fees: 0, income: 0, incomeBy: {}, scheduleC: 0, schedule1: 0, collectibleLt: 0, derivatives: 0, donationDeduction: 0, theftLoss: 0 };
@@ -372,7 +409,7 @@
     });
     income.forEach(function (i) { tot.income += i.valueUsd; tot.incomeBy[i.category] = (tot.incomeBy[i.category] || 0) + i.valueUsd; if (biz[i.category]) tot.scheduleC += i.valueUsd; else tot.schedule1 += i.valueUsd; });
     donations.forEach(function (d) { tot.donationDeduction += d.deduction; });
-    thefts.forEach(function (d) { tot.theftLoss += d.loss; });
+    thefts.forEach(function (d) { tot.theftLoss += d.deductible; });
     for (var k in tot) if (typeof tot[k] === 'number') tot[k] = r2(tot[k]);
     tot.st = r2(tot.stGain + tot.stLoss); tot.lt = r2(tot.ltGain + tot.ltLoss); tot.net = r2(tot.st + tot.lt);
     var byBox = {};
@@ -392,7 +429,7 @@
       holdings.push({ accountId: acc, asset: lk.split('|')[1], lots: lots, qty: lots.reduce(function (s, l) { return s + l.qty; }, 0), basis: r2(lots.reduce(function (s, l) { return s + l.qty * l.unit; }, 0)), lent: true });
     });
     if (opts.lotsBefore) return { lotsBefore: captured || [] };
-    return { year: year, method: opts.method || (year ? T.methodFor(null, year) : 'FIFO'), disposals: disposals, income: income, flags: flags, totals: tot, safeHarborAlloc: shAlloc, byBox: byBox, holdings: holdings, donations: donations, giftsSent: giftsSent, thefts: thefts, warnings: warnings, universal: universal && year && year < 2025 };
+    return { year: year, method: opts.method || (year ? T.methodFor(null, year) : 'FIFO'), disposals: disposals, income: income, flags: flags, totals: tot, safeHarborAlloc: shAlloc, byBox: byBox, holdings: holdings, donations: donations, giftsSent: giftsSent, thefts: thefts, nondeductible: nondeductible, warnings: warnings, universal: universal && year && year < 2025 };
   };
 
   function matchRow(rows, d) {
@@ -468,7 +505,7 @@
       if (f.type === 'MISSING_BASIS') { it.title = 'Sale without enough cost basis'; it.detail = 'You sold more ' + t.asset + ' than we can trace purchases for in this account. The untraced part has a $0 basis, which overstates your gain.'; it.fix = 'MISSING_BASIS'; it.impactUsd = r2(f.usd); it.missingQty = f.qty; }
       if (f.type === 'SUGGESTED_MATCH') { it.title = 'Possible transfer between your accounts'; it.detail = 'A withdrawal and a deposit of the same amount 95 minutes apart. Confirm it so it is not treated as a sale.'; it.fix = 'MATCH'; }
       if (f.type === 'GIFT_BASIS') { it.title = 'Gift received without the giver\'s cost'; it.detail = 'A gift keeps the giver\'s cost basis and purchase date. Until you enter them, we use the value on the day you received it.'; it.fix = 'GIFT_BASIS'; }
-      if (f.type === 'LATE_SPECIFIC_ID') { it.title = 'Lots chosen after the sale'; it.detail = 'Specific identification only counts if the lots were identified by the time of the sale. We are using your elected method for this sale until you confirm a record from the time of sale.'; it.fix = 'LATE_ID'; }
+      if (f.type === 'LATE_SPECIFIC_ID') { it.title = 'Lots chosen after the sale'; it.detail = 'Specific identification only counts if the lots were identified by the time of the sale. We are using the standing order in effect at the time of the sale (FIFO if there was none) until you confirm a record from the time of sale.'; it.fix = 'LATE_ID'; }
       it.impactUsd = r2(Math.abs(it.impactUsd || 0));
       items.push(it);
     });
@@ -490,7 +527,7 @@
       if (w.type !== 'BROKER_METHOD') return;
       var a = CF.account(w.accountId);
       if ((CF.db.resolutions['bm:' + year + ':' + w.accountId] || {}).ack) return;
-      items.push({ id: 'BM:' + year + ':' + w.accountId, type: 'BROKER_METHOD', accountId: w.accountId, title: a.name + ' reports basis with FIFO, you elected ' + (w.method === 'HIFO' ? 'highest cost first' : w.method), detail: 'From 2026 brokers report cost basis on Form 1099-DA using their own lot order unless you give them standing instructions. Without that, your Form 8949 will need code B adjustments for this account.', fix: 'BROKER_METHOD', impactUsd: 0, date: year + '-01-01T00:00:00Z', year: year, method: w.method });
+      items.push({ id: 'BM:' + year + ':' + w.accountId, type: 'BROKER_METHOD', accountId: w.accountId, title: a.name + ' reports basis with FIFO, your standing order uses ' + T.orderLabel(w.method).replace('Specific ID · ', ''), detail: 'From 2026 brokers report cost basis on Form 1099-DA using their own lot order unless you give them standing instructions. Without that, your Form 8949 will need code B adjustments for this account.', fix: 'BROKER_METHOD', impactUsd: 0, date: year + '-01-01T00:00:00Z', year: year, method: w.method });
     });
     items.sort(function (a, b) { return b.impactUsd - a.impactUsd; });
     return items;
@@ -504,7 +541,7 @@
       var c = T.compute(2025);
       CF.db.accounts.filter(function (a) { return a.broker1099; }).forEach(function (a) {
         var rows = c.disposals.filter(function (d) { return d.accountId === a.id && d.kind === 'SALE'; }).map(function (d) {
-          return { id: 'r_' + d.id, disposalId: d.id, sold: d.sold, asset: d.asset, qty: Math.round(d.qty * 1e6) / 1e6, brokerProceeds: r2(d.proceeds), brokerBasis: null, brokerTerm: null, box: d.box };
+          return { id: 'r_' + d.id, disposalId: d.id, sold: d.sold, asset: d.asset, qty: Math.round(d.qty * 1e6) / 1e6, brokerProceeds: r2(a.id === 'a2' ? d.proceeds : d.proceeds - d.fee), brokerBasis: null, brokerTerm: null, box: d.box };
         });
         if (a.id === 'a2') rows.push({ id: '1099x:2025:a2', sold: '2025-08-14T15:22:00Z', asset: 'BTC', qty: 0.004, brokerProceeds: 471.88, brokerBasis: null, brokerTerm: null, box: 'H', note: 'Not found in your Kraken history. Your API key may not cover this sub-account.' });
         if (a.id === 'a1' && rows.length) { rows[0].brokerProceeds = r2(rows[0].brokerProceeds + 18.4); rows[0].note = 'Broker used a different execution time (UTC vs local). Difference is within normal pricing variance.'; }
@@ -534,8 +571,8 @@
         if (br.brokerBasis != null && Math.abs(br.brokerBasis - d.basis) > 0.5) { row.status = 'BASIS_DIFF'; row.reason = 'Broker reported ' + CF.money(br.brokerBasis) + ' basis, your records show ' + CF.money(d.basis) + '. Report your basis with code B in column (f).'; }
         else if (br.brokerTerm && br.brokerTerm !== d.term) { row.status = 'TERM_DIFF'; row.reason = 'Broker reported this as ' + (br.brokerTerm === 'LONG' ? 'long-term' : 'short-term') + '; your lots make it ' + (d.term === 'LONG' ? 'long-term' : 'short-term') + '. Use code T.'; }
         else if (Math.abs(pd) > 0.5) { row.status = 'PROCEEDS_DIFF'; row.reason = br.note || 'Proceeds differ by ' + CF.money(pd) + '.'; }
-        else if (d.fee) { row.status = 'EXPLAINED'; row.reason = 'Broker reports gross proceeds. The ' + CF.money(d.fee) + ' fee goes in column (g) with code E.'; }
-        else { row.status = 'MATCH'; row.reason = ''; }
+        else if (d.fee && !d.feeInProceeds) { row.status = 'EXPLAINED'; row.reason = 'The proceeds the broker reported do not reflect the ' + CF.money(d.fee) + ' fee, so it goes in column (g) with code E.'; }
+        else { row.status = 'MATCH'; row.reason = d.feeInProceeds ? 'Broker reported proceeds net of the ' + CF.money(d.fee) + ' fee. Form 8949 uses the reported proceeds, with no code E.' : ''; }
         return row;
       });
       mine.filter(function (d) { return !used[d.id] && yearOf(d.sold) === year; }).forEach(function (d) {
@@ -612,7 +649,7 @@
     var steps = [
       { key: 'accounts', title: 'Connect every account you used', done: broken.length === 0 && syncing.length === 0, detail: broken.length ? broken.length + ' account' + (broken.length > 1 ? 's' : '') + ' failing to sync' : syncing.length ? syncing.length + ' account syncing now' : accs.length + ' accounts connected and up to date', href: '#/accounts' },
       { key: 'review', title: 'Resolve review items', done: review.filter(function (i) { return i.type !== 'SYNC_ERROR' && i.type !== 'BROKER_METHOD'; }).length === 0, detail: review.length ? review.length + ' items · ' + CF.money(review.reduce(function (s, i) { return s + i.impactUsd; }, 0)) + ' of activity affected' : 'Nothing left to review', href: '#/review' },
-      { key: 'elections', title: 'Confirm cost basis method', done: !!el.electedAt, detail: el.electedAt ? (el.method === 'HIFO' ? 'Specific identification (highest cost first)' : el.method) + ' · wallet-by-wallet · confirmed ' + CF.date(el.electedAt) : 'Default is FIFO, tracked wallet by wallet', href: '#/reports/method' },
+      { key: 'elections', title: 'Review lot identification', done: !!el.electedAt, detail: T.orderSummary(year) + (el.electedAt ? ' · reviewed ' + CF.date(el.electedAt) : ''), href: '#/reports/method' },
       { key: 'file', title: filed ? 'Filed' : 'Download forms and file', done: !!filed, detail: filed ? 'Marked as filed on ' + CF.date(filed.filedAt) : 'Form 8949, Schedule D and the CPA package', href: '#/reports' }
     ];
     var doneCount = steps.filter(function (s) { return s.done; }).length;
@@ -643,15 +680,20 @@
     return { rows: rows, lines: lines, changed: rows.some(function (r) { return Math.abs(r.diff) >= 0.01; }) || lines.length > 0 };
   };
 
+  T.otherCap = function (year) {
+    var v = ((CF.db.taxProfile || {}).otherCap || {})[year];
+    return v ? { st: Number(v.st) || 0, lt: Number(v.lt) || 0, entered: true } : { st: 0, lt: 0, entered: false };
+  };
   T.carryover = function (year) {
     var tp = CF.db.taxProfile || {};
     var first = 2024;
     if (year <= first) return { st: Number(tp.carryoverST) || 0, lt: Number(tp.carryoverLT) || 0, source: 'MANUAL', fromYear: year - 1 };
     var ovr = (tp.carryoverOverride || {})[year];
     if (ovr) return { st: Number(ovr.st) || 0, lt: Number(ovr.lt) || 0, source: 'OVERRIDE', fromYear: year - 1 };
-    var prev = T.compute(year - 1).totals, cin = T.carryover(year - 1);
-    var netST = prev.st - cin.st, netLT = prev.lt - cin.lt, total = netST + netLT;
-    if (total >= 0) return { st: 0, lt: 0, source: 'AUTO', fromYear: year - 1 };
+    var snap = CF.db.filings[year - 1] ? T.snapshot(year - 1) : null, src = snap ? 'AS_FILED' : 'AUTO';
+    var prev = snap ? { st: snap.st, lt: snap.lt } : T.compute(year - 1).totals, cin = T.carryover(year - 1), oc = T.otherCap(year - 1);
+    var netST = prev.st + oc.st - cin.st, netLT = prev.lt + oc.lt - cin.lt, total = netST + netLT;
+    if (total >= 0) return { st: 0, lt: 0, source: src, fromYear: year - 1 };
     var limit = T.filingStatus(tp.filingStatus) === 'MARRIED_SEPARATE' ? 1500 : 3000;
     var D = Math.min(limit, -total);
     var stLoss = Math.max(0, -netST), ltGain = Math.max(0, netLT);
@@ -659,7 +701,7 @@
     var dLeft = Math.max(0, D - Math.max(0, stLoss - ltGain));
     var ltLoss = Math.max(0, -netLT), stGain = Math.max(0, netST);
     var ltCarry = Math.max(0, ltLoss - stGain - dLeft);
-    return { st: r2(stCarry), lt: r2(ltCarry), source: 'AUTO', fromYear: year - 1 };
+    return { st: r2(stCarry), lt: r2(ltCarry), source: src, fromYear: year - 1 };
   };
 
   var BRACKETS = {
@@ -692,15 +734,17 @@
     var tp = CF.db.taxProfile || {};
     year = year || CF.year();
     var fs = BRACKETS[T.filingStatus(tp.filingStatus)] ? T.filingStatus(tp.filingStatus) : 'SINGLE';
-    var other = Number(tp.otherIncome != null ? tp.otherIncome : 85000) || 0;
+    var otherKnown = tp.otherIncome != null && tp.otherIncome !== '';
+    var other = Number(tp.otherIncome) || 0;
+    var oc = T.otherCap(year);
     var limit = fs === 'MARRIED_SEPARATE' ? 1500 : 3000;
     var co = T.carryover(year);
-    var stNet = totals.st - co.st, ltNet = totals.lt - co.lt;
+    var stNet = totals.st + oc.st - co.st, ltNet = totals.lt + oc.lt - co.lt;
     var schedC = totals.scheduleC || 0, sched1 = totals.schedule1 != null ? totals.schedule1 : totals.income;
     var se = schedC > 400 ? r2(schedC * 0.9235 * 0.153) : 0;
     var ordinaryWith = other + sched1 + schedC - se / 2;
     var w = fullTax(ordinaryWith, stNet, ltNet, totals.collectibleLt || 0, fs, limit);
-    var wo = fullTax(other, -co.st, -co.lt, 0, fs, limit);
+    var wo = fullTax(other, oc.st - co.st, oc.lt - co.lt, 0, fs, limit);
     var nii = Math.max(0, (stNet + ltNet > 0 ? stNet + ltNet : 0) + sched1);
     var niitWith = Math.max(0, Math.min(nii, w.agi - NIIT[fs])) * 0.038;
     var niitWo = 0;
@@ -711,7 +755,7 @@
     var stateBase = Math.max(0, (stNet + ltNet > 0 ? stNet + ltNet : Math.max(stNet + ltNet, -limit)) + sched1 + schedC);
     var state = r2(stateBase * rate / 100);
     var lossUnused = stNet + ltNet < -limit;
-    return { federal: federal, incomeTax: r2(income), niit: niit, se: se, state: state, stateRate: rate, total: r2(federal + state), filingStatus: fs, otherIncome: other, carryover: co, limit: limit, lossCarried: lossUnused ? r2(-(stNet + ltNet) - limit) : 0, marginalNote: 'Difference in tax with and without your crypto activity, ' + year + ' brackets' };
+    return { federal: federal, incomeTax: r2(income), niit: niit, se: se, state: state, stateRate: rate, total: r2(federal + state), filingStatus: fs, otherIncome: other, otherIncomeKnown: otherKnown, otherCapEntered: oc.entered, carryover: co, limit: limit, lossCarried: lossUnused ? r2(-(stNet + ltNet) - limit) : 0, marginalNote: 'Difference in tax with and without your crypto activity, ' + year + ' brackets' };
   };
   T.estimateTax = function (totals, year) { return T.estimate(totals, year).federal; };
 

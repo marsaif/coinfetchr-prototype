@@ -142,6 +142,7 @@
   link(ns, nr);
   add({ accountId: 'a1', date: iso(950, 16), type: 'WITHDRAWAL', category: 'DONATION', direction: 'OUT', asset: 'BTC', amount: 0.01, recipient: 'GiveDirectly (EIN 27-1661997)', note: 'Charitable donation' });
   for (var d5 = 250; d5 < 1050; d5 += 120) income('a4', 'BTC', d5, 0.0009, 'MINING_REWARD', { note: 'Home miner payout' });
+  add({ accountId: 'a1', date: '2026-07-09T18:20:00Z', type: 'WITHDRAWAL', category: 'THEFT', direction: 'OUT', asset: 'ETH', amount: 0.08, hash: '0x5f3c9a1e7b2d4c6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f', note: 'Account compromised after a phishing login', theftRecoveryPending: true });
   txs.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
 
   var users = [
@@ -159,7 +160,7 @@
   users[0].transactions = txs.length;
 
   window.CF_SEED = {
-    version: 6,
+    version: 7,
     session: null,
     ui: { year: 2026, workspace: 'self', dismissedAnnouncement: false },
     anchors: anchors, anchorDays: anchorDays,
@@ -174,6 +175,9 @@
     safeHarbor: { rule: 'FIFO', method: 'RULE', confirmedAt: '2025-01-02T10:00:00Z', confirmedBy: 'Alex Morgan' },
     knownAddresses: [
       { id: 'k1', label: 'Trezor — Ethereum', chain: 'ETHEREUM', address: '0x9b27c4e815a03fd6b2e97a1c50d8f36e2ba704fd', addedAt: '2025-02-14T10:00:00Z' }
+    ],
+    standingOrders: [
+      { id: 'so1', accountId: 'a1', method: 'HIFO', effectiveFrom: '2026-03-01T00:00:00Z', recordedAt: '2026-03-01T09:12:00Z', recordedBy: 'Alex Morgan', brokerNotified: false, note: 'Sell the highest-cost lots first on Coinbase.' }
     ],
     elections: {
       2024: { method: 'FIFO', scope: 'UNIVERSAL', electedAt: '2025-03-02T10:00:00Z' },

@@ -13,7 +13,7 @@
   var CAT_DESC = {
     TRADE: 'Buying, selling or swapping. Selling or swapping creates a gain or loss.', TRANSFER: 'Moving crypto between your own accounts. Not taxable.',
     STAKING_REWARD: 'Rewards from staking. Taxed as income when received.', AIRDROP: 'Tokens received for free. Taxed as income when received.', INCOME: 'Interest or other income. Taxed as income when received.', MINING_REWARD: 'Mining income. Taxed when received.',
-    EXPENSE: 'Paying for something with crypto. Counts as a sale.', FEE: 'A network fee paid in crypto.', GIFT: 'Crypto given away. Usually not taxable for the giver.', DONATION: 'Given to a charity. May be deductible.', LOST: 'Lost or stolen. Removed from holdings.', UNKNOWN: 'Not categorized yet. Left out of the tax calculation.'
+    EXPENSE: 'Paying for something with crypto. Counts as a sale.', FEE: 'A network fee paid in crypto.', GIFT: 'Crypto given away. Usually not taxable for the giver.', DONATION: 'Given to a charity. May be deductible.', LOST: 'Lost access with no theft. Removed from holdings, not deductible.', UNKNOWN: 'Not categorized yet. Left out of the tax calculation.'
   };
   var DOTS = '<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
   var X_ICON = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-width="2" d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -495,7 +495,7 @@
     ids.forEach(function (id) { var t = CF.db.transactions.find(function (x) { return x.id === id; }); if (t) ys[txYear(t)] = 1; });
     return Object.keys(ys).map(Number);
   }
-  function filedNote(ids) { var f = yearsOf(ids).filter(function (y) { return CF.isFiled(y); }); return f.length ? ' in filed year ' + f.join(', ') : ''; }
+  function filedNote(ids) { var f = yearsOf(ids).filter(function (y) { return CF.isFiled(y); }); return f.length ? ' in the ' + f.join(', ') + ' amendment' : ''; }
 
   function catSelect(name, value, dir, attrs) {
     return '<select name="' + name + '" class="cf-input" style="height:34px"' + (attrs || '') + '>' + CF.tax.CATEGORY_GROUPS.map(function (g) {
@@ -519,22 +519,27 @@
     CF.menu(anchor, [{ header: 'Set category' + (ids.length > 1 ? ' for ' + ids.length : '') }].concat(categoryItems(dir, function (k) { setCategory(ids, k); if (after) after(); })), { alignLeft: true });
   }
   function setCategory(ids, cat) {
+    CF.requireOpen(yearsOf(ids), function () {
     var note = filedNote(ids);
     if (CF.path().indexOf('/transactions') === 0) selected = {};
     CF.withUndo(plural(ids.length, 'transaction') + ' set to ' + CF.tax.CATEGORIES[cat] + note, function () {
       ids.forEach(function (id) { CF.db.resolutions[id] = Object.assign({}, CF.db.resolutions[id], { category: cat }); logTx(id, 'Category set to ' + CF.tax.CATEGORIES[cat]); });
       CF.db.activity.unshift({ at: new Date().toISOString(), who: me(), what: 'Changed ' + plural(ids.length, 'transaction') + ' to ' + CF.tax.CATEGORIES[cat] });
     });
+    });
   }
   function setSpam(ids, on) {
+    CF.requireOpen(yearsOf(ids), function () {
     var note = filedNote(ids);
     CF.withUndo(plural(ids.length, 'transaction') + (on ? ' marked as spam' : ' restored') + note, function () {
       ids.forEach(function (id) { CF.db.resolutions[id] = Object.assign({}, CF.db.resolutions[id], { isSpam: on, spamReason: on ? 'Marked manually' : '' }); logTx(id, on ? 'Marked as spam' : 'Unmarked as spam'); });
       CF.db.activity.unshift({ at: new Date().toISOString(), who: me(), what: (on ? 'Marked ' : 'Unmarked ') + plural(ids.length, 'transaction') + ' as spam' });
     });
+    });
   }
   function deleteTx(ids, after) {
     var n = ids.length;
+    if (yearsOf(ids).some(function (y) { return CF.isLocked(y); })) return CF.requireOpen(yearsOf(ids), function () { deleteTx(ids, after); });
     CF.confirm('Delete ' + (n > 1 ? n + ' transactions' : 'this transaction') + '?', 'Removed from the account history and the tax calculation' + filedNote(ids) + '. A later sync may import it again; mark it as spam to hide it permanently.', 'Delete', function () {
       if (after) after();
       CF.withUndo((n > 1 ? n + ' transactions' : 'Transaction') + ' deleted', function () {
@@ -582,8 +587,8 @@
     if (C === 'LOAN_RECEIVED' || C === 'LOAN_REPAID') return '<p class="text-slate-700"><strong class="text-slate-950">Not taxable.</strong> Borrowed funds are not income, and repaying the same asset is not a sale. Interest paid in crypto is a disposal of that crypto.</p>';
     if (C === 'REBATE') return '<p class="text-slate-700"><strong class="text-slate-950">Not income.</strong> Rebates and card cashback are treated as a price reduction, so the coins start with a $0 cost basis and the full value is taxed when you sell them.</p>';
     if (C === 'DERIVATIVE_PNL') return '<p class="text-slate-700">Realized profit or loss on futures, perpetuals or margin is reported as a short-term capital ' + (t.direction === 'IN' ? 'gain' : 'loss') + ' of <strong class="text-slate-950 num">' + CF.money(t.valueUsd != null ? t.valueUsd : t.amount) + '</strong> on Form 8949. Contracts traded on US-regulated exchanges may instead be section 1256 contracts (Form 6781).</p>';
-    if (C === 'THEFT') return '<p class="text-slate-700">Recorded as a <strong class="text-slate-950">theft loss</strong> equal to your cost basis. Losses from schemes you entered to make a profit can be deductible on Form 4684 Section B. See Reports → Other forms.</p>';
-    if (C === 'WORTHLESS') { var wd = CF.tax.compute(y).disposals.filter(function (x) { return x.txId === t.id; }); return '<p class="text-slate-700">Treated as sold for $0, a capital loss of <strong class="text-slate-950 num">' + CF.money(Math.abs(wd.reduce(function (s0, d) { return s0 + d.gain; }, 0))) + '</strong>. Keep evidence that the token is worthless or that you abandoned it.</p>'; }
+    if (C === 'THEFT') return '<p class="text-slate-700">Recorded as a <strong class="text-slate-950">theft loss</strong> equal to your cost basis. Theft of crypto held for investment, including phishing, compromised accounts and fake platforms, can be deductible on Form 4684 Section B in the year you discover it, once there is no reasonable prospect of recovery. Set the discovery year and recovery status in Reports → Other forms.</p>';
+    if (C === 'WORTHLESS') return '<p class="text-slate-700"><strong class="text-slate-950">No current deduction.</strong> Abandoning a token is not a sale or exchange, so it is not a capital loss on Form 8949. The IRS treats it as a miscellaneous itemized deduction, which is currently not allowed (CCA 202302011). If the token can still be sold, selling it even for a fraction of a cent records a deductible capital loss instead.</p>';
     if (C === 'FEE' && y >= 2025) { var fdd = CF.tax.compute(y).disposals.filter(function (x) { return x.txId === t.id; }); return '<p class="text-slate-700">Paying a network fee with crypto is a <strong class="text-slate-950">disposal</strong> of that crypto at its value (' + CF.money(t.valueUsd != null ? t.valueUsd : 0) + '). Gain or loss: ' + CF.money(fdd.reduce(function (s0, d) { return s0 + d.gain; }, 0)) + '.</p>'; }
     if (t.category === 'UNKNOWN') {
       return ui.banner('warn', '<p class="font-medium">Not included in your tax calculation</p><p class="mt-0.5">Uncategorized transactions are left out until you choose a category below. Pick the category that matches what actually happened.</p>');
@@ -602,7 +607,7 @@
             ['Gain or loss', ui.amount(p.gain), true],
             ['Holding period', p.term === 'LONG' ? 'Long-term (held more than one year)' : 'Short-term (held one year or less)'],
             ['Form 8949', 'Box ' + p.box + ' · ' + esc(CF.tax.BOXES[p.box] || '')],
-            ['Method', p.specificId ? 'Specific identification (lots chosen manually)' : (CF.db.elections[y] || {}).method || 'FIFO']
+            ['Lot identification', p.specificId ? 'Specific identification (lots chosen at the time of sale)' : CF.tax.orderLabel(p.method) + (p.method === 'FIFO' ? '' : ' · standing order')]
           ]) +
           (p.missingBasis ? '<div class="mt-2">' + ui.banner('warn', 'Part of this sale has no traceable purchase in this account, so it is counted with a $0 cost basis. That overstates your gain.') + '</div>' : '') +
           '<p class="text-[13px] font-medium text-slate-950 mt-4 mb-2">Lots used</p>' +
@@ -844,7 +849,7 @@
           if (!c) return;
           var filed = CF.isFiled(y);
           bar.innerHTML = (filed ? '<span class="text-[13px] text-amber-800 mr-auto">Tax year ' + y + ' is filed. Saving creates a difference from the filed return.</span>' : '<span class="text-[13px] text-slate-950 mr-auto num">' + plural(c, 'unsaved change') + '</span>') +
-            ui.btn('Discard', { data: 'data-discard' }) + ui.btn(filed ? 'Save to filed year' : 'Save', { kind: 'primary', data: 'data-savetx' });
+            ui.btn('Discard', { data: 'data-discard' }) + ui.btn(CF.isLocked(y) ? 'Start amendment and save' : CF.amending(y) ? 'Save to amendment' : 'Save', { kind: 'primary', data: 'data-savetx' });
           bar.querySelector('[data-discard]').addEventListener('click', function () { Object.keys(draft).forEach(function (k) { box.querySelector('[data-cell="' + k + '"]').innerHTML = cell(k); box.querySelector('[data-row="' + k + '"]').classList.remove('bg-amber-50/40'); }); draft = {}; updateBar(); });
           bar.querySelector('[data-savetx]').addEventListener('click', save);
         }
@@ -903,13 +908,15 @@
           if ('valueUsd' in patch) { patch.priceUsd = patch.valueUsd == null ? null : Math.round(patch.valueUsd / amount * 1e6) / 1e6; if (!('priceSource' in patch)) patch.priceSource = 'Manual estimate'; }
           else if ('amount' in patch && t.priceUsd != null) { patch.priceUsd = t.priceUsd; patch.valueUsd = Math.round(t.priceUsd * amount * 100) / 100; }
           var keys = Object.keys(draft);
+          CF.requireOpen([y], function () {
           close();
-          CF.withUndo('Transaction saved' + (CF.isFiled(y) ? ' in filed year ' + y : ''), function () {
+          CF.withUndo('Transaction saved' + (CF.isFiled(y) ? ' to the ' + y + ' amendment' : ''), function () {
             CF.db.resolutions[id] = Object.assign({}, CF.db.resolutions[id], patch);
             keys.forEach(function (k) { logTx(id, FIELD_LABEL[k] + ' changed to ' + (fmtField(k, patch[k] != null ? patch[k] : draft[k], CF.txById(id)) || 'empty')); });
             CF.db.activity.unshift({ at: new Date().toISOString(), who: me(), what: 'Edited a ' + t.asset + ' transaction' });
           });
           setTimeout(function () { openTxDrawer(id, ctx); }, 40);
+          });
         }
         box.addEventListener('change', function (e) {
           var at = e.target.closest('[data-attach]');
@@ -1008,14 +1015,16 @@
           if (f.category === 'TRANSFER') tx.transferMatch = null;
           if (f.category === 'GIFT_RECEIVED' && f.donorBasis !== '') { tx.donorBasisUsd = Number(f.donorBasis); if (f.donorDate) tx.donorAcquiredAt = f.donorDate + 'T12:00:00Z'; }
           var y = Number(iso.slice(0, 4));
+          CF.requireOpen([y], function () {
           close();
-          CF.withUndo('Transaction added' + (CF.isFiled(y) ? ' to filed year ' + y : ''), function () {
+          CF.withUndo('Transaction added' + (CF.isFiled(y) ? ' to the ' + y + ' amendment' : ''), function () {
             CF.db.transactions.push(tx);
             CF.db.transactions.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
             logTx(nid, 'Added manually');
             CF.db.activity.unshift({ at: new Date().toISOString(), who: me(), what: 'Added a ' + CF.tax.CATEGORIES[f.category].toLowerCase() + ' transaction manually (' + amount + ' ' + f.asset + ')' });
           });
           setTimeout(function () { if (ctx && ctx.open) ctx.open(nid); else openTxDrawer(nid, ctx); }, 40);
+          });
         });
       }
     });

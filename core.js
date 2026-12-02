@@ -67,6 +67,30 @@
   CF.setYear = function (y) { CF.db.ui.year = Number(y); CF.save(); CF.render(); };
   CF.years = function () { return [2026, 2025, 2024].map(function (y) { var f = CF.db.filings[y]; return { year: y, state: f ? 'FILED' : 'IN_PROGRESS', label: f ? 'Filed' : 'In progress' }; }); };
   CF.isFiled = function (y) { return !!CF.db.filings[y || CF.year()]; };
+  CF.amending = function (y) { var f = CF.db.filings[y || CF.year()]; return !!(f && f.amendment); };
+  CF.isLocked = function (y) { return CF.isFiled(y) && !CF.amending(y); };
+  CF.statuteDate = function (y) {
+    var f = CF.db.filings[y]; if (!f) return null;
+    var due = (Number(y) + 1) + '-04-15T12:00:00Z';
+    var base = f.filedAt > due ? f.filedAt : due;
+    var d = new Date(Date.parse(base)); d.setUTCFullYear(d.getUTCFullYear() + 3);
+    return d.toISOString();
+  };
+  CF.startAmendment = function (y) {
+    var f = CF.db.filings[y]; if (!f || f.amendment) return;
+    var me = CF.me();
+    f.amendment = { openedAt: CF.NOW, by: me ? me.firstName + ' ' + me.lastName : '' };
+    CF.db.activity = CF.db.activity || [];
+    CF.db.activity.unshift({ at: new Date().toISOString(), who: f.amendment.by, what: 'Started an amendment for tax year ' + y });
+  };
+  CF.requireOpen = function (years, fn) {
+    var locked = years.filter(function (y, i) { return years.indexOf(y) === i && CF.isLocked(y); }).sort();
+    if (!locked.length) return fn();
+    var list = locked.join(' and ');
+    CF.confirm('Tax year ' + list + (locked.length > 1 ? ' are' : ' is') + ' filed and locked',
+      'Filed years cannot be edited directly. Start an amendment to change ' + list + ': the filed return stays as it was, and every change is tracked as a difference you can report on Form 1040-X. The amendment window closes ' + locked.map(function (y) { return CF.date(CF.statuteDate(y)); }).join(' and ') + '.',
+      'Start amendment', function () { locked.forEach(CF.startAmendment); CF.save(); fn(); });
+  };
   CF.workspace = function () { return CF.db.workspaces.find(function (w) { return w.id === CF.db.ui.workspace; }) || CF.db.workspaces[0]; };
   CF.readOnly = function () { var a = CF.workspace().access; return a !== 'OWNER' && a !== 'EDIT'; };
   CF.guard = function (fn) { return function () { if (CF.readOnly()) { CF.toast('You have read-only access to this workspace', 'warn'); return; } return fn.apply(this, arguments); }; };
